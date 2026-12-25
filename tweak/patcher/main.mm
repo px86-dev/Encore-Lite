@@ -79,6 +79,8 @@ static NSString *const kCompatName = @"/usr/lib/EncoreApps16.dylib";       // as
 static NSString *const kCompat = kEmbeds ? jailbreakPath(@"/usr/lib/encore-lite/EncoreApps16.dylib") : kCompatName;
 static NSString *const kRootNote = @"jailbreak-root";                      // next to EncoreApps16 in an app: see shims/common/ElleKit.h
 static NSString *const kEmbedded = @"Frameworks/encore-lite";              // in an app; shims/mobile/CompatLibrary.h knows this name
+static NSString *const kEmbeddedShort = @"Frameworks/e";                   // symlink -> encore-lite, used when header nears iOS 16's 16 KB page limit
+static constexpr uint64_t kIOS16ExecHeaderLimit = 16384;                   // iOS 16 XNU rejects MH_EXECUTE with sizeof(mach_header_64) + sizeofcmds > 16 KB
 static NSString *const kMarkers = @"encore27/show-jailbreak";              // next to EncoreApps16 (shims/mobile/JailbreakHiding.m)
 static NSString *const kWork = @"/private/var/tmp";
 static NSString *const kApps = @"/var/containers/Bundle/Application";
@@ -193,6 +195,36 @@ static std::map<std::string, std::string> embeddedPaths(NSString *rel) {
     std::string up = "@loader_path/"; for (size_t i = 1; i < rel.pathComponents.count; i++) up += "../";
     std::map<std::string, std::string> out;
     for (const char *p : kProvided) out[p] = up + kEmbedded.UTF8String + "/" + fileName(p);
+    return out;
+}
+// Shorter install name -> path mapping when the default embedded paths would push an executable past iOS 16's 16 KB header limit.
+static std::map<std::string, std::string> shortEmbeddedPaths(NSString *rel, const Bytes &macho) {
+    std::string relUp; for (size_t i = 1; i < rel.pathComponents.count; i++) relUp += "../";
+    std::string frameworksRpath = "@executable_path/" + relUp + "Frameworks";
+    std::string loaderRpath = "@loader_path/" + relUp + "Frameworks";
+    bool hasRpath = encore_has_rpath(macho, loaderRpath) || (encore_is_executable(macho) && encore_has_rpath(macho, frameworksRpath));
+    std::string prefix = hasRpath ? "@rpath/e/" : ("@loader_path/" + relUp + kEmbeddedShort.UTF8String + "/");
+    std::map<std::string, std::string> out;
+    for (const char *p : kProvided) out[p] = prefix + fileName(p);
+    return out;
+}
+static Bytes moveEmbedded(const Bytes &in, NSString *rel, std::set<std::string> &embedded) {
+    const bool isExec = encore_is_executable(in);
+    try {
+        std::set<std::string> moved;
+        Bytes out = encore_move_libraries(in, embeddedPaths(rel), moved);
+        if (!isExec || encore_header_size(out) <= kIOS16ExecHeaderLimit) {
+            embedded.insert(moved.begin(), moved.end());
+            return out;
+        }
+    } catch (const std::runtime_error &) {
+        // Fall through to shorter paths when default embedded paths exceed available header room.
+    }
+    std::set<std::string> moved;
+    Bytes out = encore_move_libraries(in, shortEmbeddedPaths(rel, in), moved);
+    if (isExec && encore_header_size(out) > kIOS16ExecHeaderLimit)
+        fail(@"Mach-O header (%llu bytes) exceeds iOS 16 16 KB page limit", (unsigned long long)encore_header_size(out));
+    embedded.insert(moved.begin(), moved.end());
     return out;
 }
 // On a rootful jailbreak the libraries are where apps look for them, except those of /System: it is read-only on some (palera1n's
@@ -373,18 +405,26 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
         }
         if (!looksLikeMacho(path)) continue;
         bool widget = false; for (NSString *w in widgets) widget |= [rel hasPrefix:w];
-        Bytes original = readFile(path); RewriteReport report; bool present = false;
+        Bytes original = readFile(path), out; RewriteReport report; bool present = false, rewritten = false;
         try {
             original = encore_present_libraries(original, exports, present);
             if (again) {                        // the rewriter knows the libraries by their usual names
                 std::map<std::string, std::string> usual; std::set<std::string> moved;
-                for (auto &p : embedded ? embeddedPaths(rel) : relocatedPaths()) usual[p.second] = p.first;
+                if (embedded) {
+                    std::string up = "@loader_path/"; for (size_t i = 1; i < rel.pathComponents.count; i++) up += "../";
+                    for (auto &p : embeddedPaths(rel)) usual[p.second] = p.first;
+                    for (const char *p : kProvided) {
+                        std::string leaf = fileName(p);
+                        usual["@rpath/e/" + leaf] = p;
+                        usual[up + kEmbeddedShort.UTF8String + "/" + leaf] = p;
+                    }
+                } else {
+                    for (auto &p : relocatedPaths()) usual[p.second] = p.first;
+                }
                 original = encore_move_libraries(original, usual, moved);
             }
-            Bytes out = encore_rewrite_macho(original, settings, found, exports, widget, report);
-            if (embedded) out = encore_move_libraries(out, embeddedPaths(rel), *embedded);
-            if (verbose) say(@"  %@: %d redirected, %d weak, %d stand-ins", rel, report.redirected, report.weakened, report.standIns);
-            changes.push_back({rel, std::move(out), signingFor(original)});
+            out = encore_rewrite_macho(original, settings, found, exports, widget, report);
+            rewritten = true;
         } catch (const std::runtime_error &e) {
             if (verbose) say(@"  %@: left as it is (%s)", rel, e.what());
             // A binary the rewriter never changes (no chained fixups: an Objective-C or prebuilt SDK framework) keeps its
@@ -396,9 +436,14 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
                 fail(@"%@ is still encrypted", rel);
             // Left as it is, but what it loads from this package is not at the system's path.
             if (embedded && !encore_is_encrypted(original)) {
-                std::set<std::string> moved; Bytes out = encore_move_libraries(original, embeddedPaths(rel), moved);
-                if (!moved.empty() || present) { embedded->insert(moved.begin(), moved.end()); changes.push_back({rel, std::move(out), signingFor(original)}); }
+                std::set<std::string> moved; Bytes movedOut = moveEmbedded(original, rel, moved);
+                if (!moved.empty() || present) { embedded->insert(moved.begin(), moved.end()); changes.push_back({rel, std::move(movedOut), signingFor(original)}); }
             } else if (present && !encore_is_encrypted(original)) changes.push_back({rel, original, signingFor(original)});
+        }
+        if (rewritten) {
+            if (embedded) out = moveEmbedded(out, rel, *embedded);
+            if (verbose) say(@"  %@: %d redirected, %d weak, %d stand-ins", rel, report.redirected, report.weakened, report.standIns);
+            changes.push_back({rel, std::move(out), signingFor(original)});
         }
     }
     if (embedded && !embedded->empty()) embedded->insert(kCompatName.UTF8String);       // the others may need it
@@ -475,7 +520,7 @@ static Condition conditionOf(const App &a) {
         if (c[0] == 0x2c && c[4]) return Store;             // LC_ENCRYPTION_INFO_64, cryptid
         if (c[0] == 0xc && c[2] < c[1]) {
             const char *name = (const char *)d.data() + at + c[2]; std::string library(name, strnlen(name, c[1] - c[2]));
-            patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos;
+            patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos || library.find("/e/EncoreApps16.dylib") != std::string::npos;
         }
         at += c[1];
     }
@@ -514,11 +559,39 @@ static void embed(const App &a, NSArray<NSString *> *names) {
         Bytes b = readFile([kLibraries stringByAppendingPathComponent:name]);
         writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &like);
     }
+    // Short symlink Frameworks/e -> encore-lite so binaries near iOS 16's 16 KB header limit can load via @rpath/e/.
+    if (names.count) {
+        NSString *shortLink = [a.path stringByAppendingPathComponent:kEmbeddedShort];
+        unlink(shortLink.fileSystemRepresentation);
+        if (symlink(kEmbedded.lastPathComponent.fileSystemRepresentation, shortLink.fileSystemRepresentation))
+            fail(@"cannot create %@: %s", shortLink, strerror(errno));
+        (void)lchown(shortLink.fileSystemRepresentation, folder.st_uid, folder.st_gid);
+    }
     // The libraries look for the jailbreak's function hook. Its folder has a new name after each RootHide jailbreak.
     if (ENCORE_JAILBREAK == ENCORE_ROOTHIDE && names.count) {
         const char *root = jailbreakRoot().fileSystemRepresentation;
         writeFile([[a.path stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:kRootNote], root, strlen(root), &like);
     }
+}
+// Dopamine-RootHide only adds ad-hoc binaries inside /var/containers/Bundle/Application/<UUID>/ to its dynamic
+// trustcache when the container carries a _TrollStoreLite marker; without it AMFI rejects the app at launch.
+static NSString *trustMarkerPath(const App &a) {
+    return [[a.path stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"_TrollStoreLite"];
+}
+// Creates the marker if absent and reports whether this call created it, so restore removes only markers we added.
+static bool ensureTrustMarker(const App &a) {
+    if (ENCORE_JAILBREAK != ENCORE_ROOTHIDE) return false;
+    NSString *marker = trustMarkerPath(a);
+    int fd = open(marker.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd >= 0) {
+        struct stat folder;
+        if (!stat(a.path.stringByDeletingLastPathComponent.fileSystemRepresentation, &folder) && !geteuid())
+            (void)fchown(fd, 0, folder.st_gid);
+        close(fd);
+        return true;
+    }
+    if (errno != EEXIST) fail(@"cannot create %@: %s", marker, strerror(errno));
+    return false;
 }
 // Identifies the version of the embedded files.
 static NSString *digestOf(NSArray<NSString *> *names) {
@@ -537,7 +610,9 @@ static void putBack(const App &a, NSDictionary *record) {
         Bytes b = readFile(from);
         writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &st);
     }
+    if ([record[@"trustMarker"] boolValue]) unlink(trustMarkerPath(a).fileSystemRepresentation);
     if (![record[@"embedded"] count]) return;
+    remove([a.path stringByAppendingPathComponent:kEmbeddedShort]);
     remove([a.path stringByAppendingPathComponent:kEmbedded]);
     rmdir([a.path stringByAppendingPathComponent:kEmbedded.stringByDeletingLastPathComponent].fileSystemRepresentation);     // if nothing else is in it
 }
@@ -601,6 +676,7 @@ static void updateApp(const App &a, NSDictionary *record, const RewriteSettings 
         };
         size_t done = 0;
         try {
+            if (ensureTrustMarker(a)) entry[@"trustMarker"] = @YES;
             embed(a, embedded);
             for (NSString *rel in changed) @autoreleasepool {
                 NSString *to = [previous stringByAppendingPathComponent:rel]; makeFolder(to.stringByDeletingLastPathComponent);
@@ -617,7 +693,8 @@ static void updateApp(const App &a, NSDictionary *record, const RewriteSettings 
 
 // Dopamine makes our re-signed programs platform binaries, and iOS lets those load nothing that still has the App Store's signature.
 static bool signsEverything() {
-    static const bool yes = ENCORE_JAILBREAK == ENCORE_ROOTLESS && [@"/var/jb".stringByResolvingSymlinksInPath containsString:@"/dopamine-"];
+    static const bool yes = (ENCORE_JAILBREAK == ENCORE_ROOTLESS && [@"/var/jb".stringByResolvingSymlinksInPath containsString:@"/dopamine-"])
+                            || (ENCORE_JAILBREAK == ENCORE_ROOTHIDE && access(jailbreakPath(@"/basebin/jbctl").fileSystemRepresentation, F_OK) == 0);
     return yes;
 }
 // Has it a signature that is not ad hoc? Libraries can have the App Store's without being encrypted.
@@ -759,11 +836,16 @@ static void patchApp(const App &a, bool settle = false) {
         NSMutableArray *embedded = [NSMutableArray array];
         for (auto &l : libraries) [embedded addObject:@(fileName(l).c_str())];
         if (kEmbeds && !signOnly) [embedded addObjectsFromArray:markersOf(a.identifier)];
-        NSDictionary *entry = @{@"path": a.path, @"version": a.version, @"files": names, @"embedded": embedded,
-                                @"library": kEmbeds ? digestOf(embedded) : sha256(kCompat), @"adapter": adapterOf(settings), @"allSigned": @(unsettled), @"decrypted": @(a.decrypted), @"date": NSDate.date};
-        if (![entry writeToFile:[record stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
+        NSMutableDictionary *entry = [@{@"path": a.path, @"version": a.version, @"files": names, @"embedded": embedded,
+                                        @"library": kEmbeds ? digestOf(embedded) : sha256(kCompat), @"adapter": adapterOf(settings), @"allSigned": @(unsettled), @"decrypted": @(a.decrypted), @"date": NSDate.date} mutableCopy];
+        NSString *recordFile = [record stringByAppendingPathComponent:@"record.plist"];
+        if (![entry writeToFile:recordFile atomically:YES]) fail(@"cannot write the record");
         stopApp(a);
         try {
+            if (ensureTrustMarker(a)) {
+                entry[@"trustMarker"] = @YES;
+                if (![entry writeToFile:recordFile atomically:YES]) fail(@"cannot write the record");
+            }
             if (embedded.count) embed(a, embedded);
             for (NSString *rel in names) @autoreleasepool {
                 NSString *to = [a.path stringByAppendingPathComponent:rel]; struct stat st;
@@ -802,14 +884,22 @@ static void refreshEmbedded(const std::vector<App> &apps) {
     if (!kEmbeds) return;
     for (auto &a : apps) @autoreleasepool {
         NSDictionary *record = recordOf(a.identifier);
-        if (![record[@"embedded"] count] || !describes(record, a) || conditionOf(a) != Patched) continue;
+        if (!describes(record, a) || conditionOf(a) != Patched) continue;
+        bool hasEmbedded = [record[@"embedded"] count] != 0;
+        bool needsMarker = ENCORE_JAILBREAK == ENCORE_ROOTHIDE && access(trustMarkerPath(a).fileSystemRepresentation, F_OK) != 0;
+        if (!hasEmbedded && !needsMarker) continue;
         try {
-            NSString *now = digestOf(record[@"embedded"]);
-            if ([now isEqual:record[@"library"]]) continue;
-            embed(a, record[@"embedded"]);
-            NSMutableDictionary *updated = [record mutableCopy]; updated[@"library"] = now;
+            NSString *now = hasEmbedded ? digestOf(record[@"embedded"]) : record[@"library"];
+            bool libsChanged = hasEmbedded && ![now isEqual:record[@"library"]];
+            if (!libsChanged && !needsMarker) continue;
+            NSMutableDictionary *updated = [record mutableCopy];
+            if (ensureTrustMarker(a)) updated[@"trustMarker"] = @YES;
+            if (libsChanged) {
+                embed(a, record[@"embedded"]);
+                updated[@"library"] = now;
+            }
             if (![updated writeToFile:[recordFolder(a.identifier) stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
-            say(@"%@: libraries updated", a.name);
+            say(@"%@: %@", a.name, libsChanged ? @"libraries updated" : @"trust marker updated");
         } catch (const std::exception &e) { say(@"%@: libraries not updated: %s", a.name, e.what()); }
     }
 }
@@ -962,6 +1052,12 @@ int main(int argc, char **argv) {
                     NSString *name = @(fileName(l).c_str()), *to = [[args[3] stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:name];
                     makeFolder(to.stringByDeletingLastPathComponent);
                     Bytes b = readFile([embed stringByAppendingPathComponent:name]); writeFile(to, b.data(), b.size(), nullptr);
+                }
+                if (!libraries.empty()) {
+                    NSString *shortLink = [args[3] stringByAppendingPathComponent:kEmbeddedShort];
+                    unlink(shortLink.fileSystemRepresentation);
+                    if (symlink(kEmbedded.lastPathComponent.fileSystemRepresentation, shortLink.fileSystemRepresentation))
+                        fail(@"cannot create %@: %s", shortLink, strerror(errno));
                 }
                 for (auto &c : changes) {
                     NSString *to = [args[3] stringByAppendingPathComponent:c.path]; makeFolder(to.stringByDeletingLastPathComponent);

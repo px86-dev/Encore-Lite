@@ -13,8 +13,8 @@
 namespace {
 
 enum : uint32_t {
-    MAGIC = 0xFEEDFACF, LC_SEGMENT = 0x19, LC_DYLIB = 0xC, LC_WEAK = 0x80000018, LC_REEXPORT = 0x8000001F, LC_UPWARD = 0x80000023,
-    LC_LAZY = 0x20, LC_ID = 0xD, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
+    MAGIC = 0xFEEDFACF, MH_EXECUTE = 2, LC_SEGMENT = 0x19, LC_DYLIB = 0xC, LC_WEAK = 0x80000018, LC_REEXPORT = 0x8000001F, LC_UPWARD = 0x80000023,
+    LC_LAZY = 0x20, LC_ID = 0xD, LC_RPATH = 0x8000001C, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
 };
 [[noreturn]] void fail(const std::string &why) { throw std::runtime_error(why); }
 
@@ -165,6 +165,21 @@ std::string encore_library_leaf(const std::string &path) {
 }
 
 bool encore_is_macho(const Bytes &d) { return d.size() >= 32 && load<uint32_t>(d, 0) == MAGIC; }
+
+bool encore_is_executable(const Bytes &d) { return encore_is_macho(d) && load<uint32_t>(d, 12) == MH_EXECUTE; }
+
+uint64_t encore_header_size(const Bytes &d) { return encore_is_macho(d) ? 32ULL + load<uint32_t>(d, 20) : 0; }
+
+bool encore_has_rpath(const Bytes &d, const std::string &rpath) {
+    if (!encore_is_macho(d)) return false;
+    bool found = false;
+    eachCommand(d, [&](uint32_t cmd, uint32_t size, uint64_t at) {
+        if (cmd != LC_RPATH) return;
+        uint32_t off = load<uint32_t>(d, at + 8);
+        if (off >= 12 && off < size && cstring(d, at + off) == rpath) found = true;
+    });
+    return found;
+}
 
 bool encore_is_encrypted(const Bytes &d) {
     bool yes = false;

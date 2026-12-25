@@ -50,6 +50,9 @@ using Bytes = std::vector<uint8_t>;
 
 std::string encore_library_leaf(const std::string &path);
 bool encore_is_macho(const Bytes &data);
+bool encore_is_executable(const Bytes &data);
+uint64_t encore_header_size(const Bytes &data);
+bool encore_has_rpath(const Bytes &data, const std::string &rpath);
 bool encore_is_encrypted(const Bytes &data);
 ImportTable encore_parse_imports(const Bytes &data);         // throws std::runtime_error when there are no chained fixups
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
