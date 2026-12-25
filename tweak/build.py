@@ -211,6 +211,8 @@ def package(architecture, files):
 
 
 def main():
+    if sys.argv[1:] not in ([], ['--host']):        # a build replaces the packages of the version in package/control
+        sys.exit('usage: build.py [--host]')
     (OUT / 'host').mkdir(parents=True, exist_ok=True)
     data = data_files()
     if '--host' in sys.argv:
