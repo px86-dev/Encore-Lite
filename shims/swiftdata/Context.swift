@@ -12,6 +12,8 @@ public class ModelContext: Equatable {
     private var saveScheduled = false
     private var tokens: [any NSObjectProtocol] = []
     var restoring = false
+    /// The thread that runs something of ours on Core Data's queue at the moment.
+    private var worker: pthread_t?
 
     /// Someone who shows what is in the context (`@Query`).
     final class Watch { let changed: (_ entity: String?, _ property: String?) -> Void; init(_ changed: @escaping (String?, String?) -> Void) { self.changed = changed } }
@@ -52,7 +54,11 @@ public class ModelContext: Equatable {
             }
         }
     }
-    deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
+    deinit {
+        for token in tokens { NotificationCenter.default.removeObserver(token) }
+        // Nobody uses it any more, whatever thread that was on.
+        if autosaveEnabled, !isMain { managed.performAndWait { if managed.hasChanges { try? managed.save() } } }
+    }
     public static func == (lhs: ModelContext, rhs: ModelContext) -> Bool { lhs === rhs }
 
     // MARK: Watching
@@ -269,8 +275,19 @@ public class ModelContext: Equatable {
             self.saveScheduled = false
             self.autosave()
         }
-        // SwiftData saves shortly after a change, between events.
-        if isMain { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work) } else { managed.perform(work) }
+        // SwiftData saves shortly after a change, between events. An app uses a context of its own on any one thread, and changes its models
+        // there directly. Saving on Core Data's queue at the same time ended VirPulse, which has such a context on the main thread. So save
+        // where the change was made: on the main thread, on the queue if a model actor made it, and otherwise not before the app does.
+        if isMain || Thread.isMainThread { DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work) }
+        else if worker == pthread_self() { managed.perform { [weak self] in self?.working(work) } }
+        else { saveScheduled = false }
+    }
+    /// Marks this thread as the one on the queue while `work` runs.
+    func working<R>(_ work: () throws -> R) rethrows -> R {
+        let before = worker
+        worker = pthread_self()
+        defer { worker = before }
+        return try work()
     }
     private func autosave() {
         guard autosaveEnabled, managed.hasChanges else { return }
@@ -378,7 +395,7 @@ public class ModelContext: Equatable {
         }
         return rows
     }
-    private func perform<R>(_ work: () throws -> R) throws -> R { try managed.performAndWait { try work() } }
+    private func perform<R>(_ work: () throws -> R) throws -> R { try managed.performAndWait { try working(work) } }
 
     public func fetch<T>(_ descriptor: FetchDescriptor<T>) throws -> [T] where T: PersistentModel {
         try perform { try rows(descriptor).compactMap { model($0) as? T } }
@@ -473,7 +490,8 @@ public class DefaultSerialModelExecutor: @unchecked Sendable, SerialModelExecuto
 extension DefaultSerialModelExecutor: SerialExecutor {
     public func enqueue(_ job: UnownedJob) {
         let executor = asUnownedSerialExecutor()
-        modelContext.managed.perform { job._runSynchronously(on: executor) }
+        let context = modelContext
+        context.managed.perform { context.working { job._runSynchronously(on: executor) } }
     }
     public func asUnownedSerialExecutor() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
 }

@@ -53,11 +53,20 @@ std::string overlayLeaf(const std::string &path) {           // /usr/lib/swift/l
     return starts(base, "libswift") && ends(base, ".dylib") ? base.substr(8, base.size() - 14) : "";
 }
 
+// In the table of exports the number has as many bytes as the old one took: 7 bits in each.
+bool setPassedOn(Bytes &d, const Import &e, uint32_t ordinal) {
+    const uint64_t width = e.nameOffset;
+    if (width < 5 && ordinal >> (7 * width)) return false;
+    for (uint64_t i = 0; i < width; i++) store<uint8_t>(d, e.entryOffset + i, (uint8_t)((i < 5 ? ordinal >> (7 * i) & 0x7f : 0) | (i + 1 < width ? 0x80 : 0)));
+    return true;
+}
 void setOrdinal(Bytes &d, const Import &e, uint32_t ordinal) {
+    if (e.format == 4) { setPassedOn(d, e, ordinal); return; }
     if (e.format == 3) store<uint64_t>(d, e.entryOffset, (load<uint64_t>(d, e.entryOffset) & ~0xFFFFULL) | (ordinal & 0xFFFF));
     else store<uint32_t>(d, e.entryOffset, (load<uint32_t>(d, e.entryOffset) & ~0xFFu) | (ordinal & 0xFF));
 }
 void setWeak(Bytes &d, const Import &e, bool weak) {
+    if (e.format == 4) return;
     if (e.format == 3) { uint64_t v = load<uint64_t>(d, e.entryOffset); store<uint64_t>(d, e.entryOffset, weak ? v | 1 << 16 : v & ~(1ULL << 16)); }
     else { uint32_t v = load<uint32_t>(d, e.entryOffset); store<uint32_t>(d, e.entryOffset, weak ? v | 1 << 8 : v & ~(1u << 8)); }
 }
@@ -252,6 +261,44 @@ ImportTable encore_parse_imports(const Bytes &d) {
     return t;
 }
 
+std::vector<Import> encore_parse_reexports(const Bytes &d) {
+    std::vector<Import> out; std::vector<std::string> libraries; uint64_t start = 0, size = 0;
+    eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (isLoad(cmd)) libraries.push_back(cstring(d, at + load<uint32_t>(d, at + 8)));
+        else if (cmd == 0x80000033) { start = load<uint32_t>(d, at + 8); size = load<uint32_t>(d, at + 12); }           // LC_DYLD_EXPORTS_TRIE
+        else if (cmd == 0x22 || cmd == 0x80000022) { start = load<uint32_t>(d, at + 40); size = load<uint32_t>(d, at + 44); }   // LC_DYLD_INFO
+    });
+    if (!size) return out;
+    const uint64_t end = start + size;
+    if (end > d.size()) fail("exports outside the file");
+    auto number = [&](uint64_t &at) {
+        uint64_t v = 0;
+        for (unsigned shift = 0;; shift += 7) {
+            if (at >= end || shift > 63) fail("bad table of exports");
+            const uint8_t b = d[at++]; v |= (uint64_t)(b & 0x7f) << shift;
+            if (!(b & 0x80)) return v;
+        }
+    };
+    auto word = [&](uint64_t &at) { std::string s = cstring(d, at); at += s.size() + 1; if (at > end) fail("bad table of exports"); return s; };
+    uint64_t visits = 0; std::vector<std::pair<uint64_t, std::string>> todo = {{0, ""}};
+    while (!todo.empty()) {
+        auto [node, prefix] = std::move(todo.back()); todo.pop_back();
+        if (node >= size || ++visits > size) fail("bad table of exports");
+        uint64_t at = start + node; const uint64_t terminal = number(at), children = at + terminal;
+        if (children >= end) fail("bad table of exports");
+        if (terminal && number(at) & 8) {                    // passed on
+            Import e{"", "", 0, at, 0, 4, false};
+            e.ordinal = (uint32_t)number(at); e.nameOffset = at - e.entryOffset;            // for this format: the bytes the number takes
+            e.name = word(at); if (e.name.empty()) e.name = prefix;
+            if (e.ordinal >= 1 && e.ordinal <= libraries.size()) e.library = libraries[e.ordinal - 1];
+            out.push_back(std::move(e));
+        }
+        at = children; const uint8_t count = d[at++];
+        for (int i = 0; i < count; i++) { std::string edge = word(at); todo.push_back({number(at), prefix + edge}); }
+    }
+    return out;
+}
+
 void encore_read_library(const Bytes &d, std::unordered_set<std::string> &exports, std::vector<std::string> &reexports) {
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd == LC_REEXPORT) reexports.push_back(cstring(d, at + load<uint32_t>(d, at + 8)));
@@ -272,6 +319,8 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
     if (encore_has_classic_fixups(original)) original = encore_chain_fixups(std::move(original));
     ImportTable info = encore_parse_imports(original);
     const std::vector<std::string> libs = info.libraries;
+    try { for (auto &e : encore_parse_reexports(original)) info.entries.push_back(std::move(e)); }
+    catch (const std::runtime_error &) {}                    // a table we cannot read stays as it is
     Bytes data = std::move(original);
     const uint32_t ncmds = load<uint32_t>(data, 16), sizeofcmds = load<uint32_t>(data, 20);
 
@@ -382,7 +431,7 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
     eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == LC_ID) own = encore_library_leaf(cstring(data, at + load<uint32_t>(data, at + 8))); });
     for (auto &e : info.entries) {
         auto it = kRenamed.find(e.name);
-        if (it == kRenamed.end()) continue;
+        if (it == kRenamed.end() || e.format == 4) continue;
         std::string replacement = it->second;
         // An app on iOS 16's SwiftUI told that its minimum is available would reach newer SwiftUI that is not there.
         if (e.name == "__availability_version_check" && !widget) {
@@ -423,6 +472,7 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
         if (overlay) { setOrdinal(data, e, overlayOrdinal("/usr/lib/swift/libswift" + leaf + ".dylib")); report.redirected++; continue; }
         std::string moved = movedProvider(e);
         if (!moved.empty()) { setOrdinal(data, e, overlayOrdinal(moved)); report.redirected++; continue; }
+        if (e.format == 4) continue;                         // nobody has it: its name cannot be changed here
         // Async function pointer / its async function, missing on iOS 16: NULL is fatal (the caller reads the
         // pointer's context size at offset 4 and tail-calls it), so point them at a generic nil-returning stub.
         if (ends(n, "Tu") && inExports("_encore_async_fp_stub") && n.size() >= 21) {
@@ -543,7 +593,10 @@ bool encore_requires(const Bytes &d, const std::map<std::string, std::string> &p
 
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys) {
     ImportTable info;
-    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }
+    try {
+        info = encore_parse_imports(original);
+    } catch (const std::runtime_error &) { return false; }
+    try { for (auto &e : encore_parse_reexports(original)) info.entries.push_back(std::move(e)); } catch (const std::runtime_error &) {}
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };

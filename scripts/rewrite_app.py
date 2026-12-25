@@ -429,6 +429,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
             fh.write(original)
         return {'file': os.path.relpath(src), 'remapped_only': True}
     ord_libs = info['ord_libs']
+    info['entries'] += macho.parse_reexports(original)
 
     data = bytearray(original)
     ncmds, sizeofcmds = struct.unpack_from('<II', data, 16)
@@ -565,7 +566,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         off += cmdsize
     # Imports the compat library wraps under a shorter name of its own: rename in place, then bind it there.
     for ent in info['entries']:
-        replacement = RENAMED_IMPORTS.get(ent['name'])
+        replacement = RENAMED_IMPORTS.get(ent['name']) if ent['fmt'] != 4 else None
         # On iOS 16's SwiftUI only widget extensions are told their minimum is available: an app there would reach
         # newer SwiftUI that does not exist, while a widget's fallback loses the margins and background iOS 17 gave it.
         if ent['name'] == '__availability_version_check' and compat_path.endswith('/EncoreApps16.dylib') and not widget:
@@ -658,6 +659,8 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
                 hits[leaf + '-moved'] += 1
         if target_ord is not None:
             macho.set_import_ordinal(data, ent, target_ord)
+        elif ent['fmt'] == 4:
+            pass                                             # nobody has it: its name cannot be changed here
         elif name.endswith('Tu') and '_encore_async_fp_stub' in exports and len(name) >= len('_encore_async_fp_stub'):
             # Async function pointer iOS 16 lacks: NULL would crash the caller (it reads the
             # pointer's context size at offset 4 and branches to it). Point it at the stub.

@@ -69,6 +69,9 @@ actor Worker: SwiftData.ModelActor {
         try modelContext.save()
         return note.persistentModelID
     }
+    /// Leaves the saving to the context.
+    func leave(_ title: String) { modelContext.autosaveEnabled = true; modelContext.insert(Note(title: title)) }
+    var saved: Bool { !modelContext.hasChanges }
 }
 
 @main struct Tests {
@@ -235,6 +238,34 @@ actor Worker: SwiftData.ModelActor {
             let kept = try context.fetch(FetchDescriptor<Note>())[0]; let old = kept.title
             undo.beginUndoGrouping(); kept.title = "changed"; context.processPendingChanges(); undo.endUndoGrouping()
             check(fires({ _ = kept.title }) { undo.undo() } && kept.title == old, "undo: \(kept.title)")
+        }
+        // A context of the app's own that saves by itself, used on the main thread: the save must not run beside the app's changes.
+        do {
+            let container = try ModelContainer(for: Folder.self, Loner.self, configurations: ModelConfiguration(url: folder.appendingPathComponent("own.store")))
+            var own: ModelContext? = ModelContext(container)
+            own!.autosaveEnabled = true
+            var elsewhere = 0
+            let watch = NotificationCenter.default.addObserver(forName: .NSManagedObjectContextWillSave, object: nil, queue: nil) { _ in if !Thread.isMainThread { elsewhere += 1 } }
+            let home = Folder(name: "Home"); own!.insert(home)
+            for round in 0..<40 {
+                for number in 0..<50 { let note = Note(title: "r\(round).\(number)", folder: home); own!.insert(note); note.pages = number; _ = home.notes.count }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try await Task.sleep(nanoseconds: 700_000_000)
+            check(!own!.hasChanges, "a context of one's own saves by itself")
+            check(elsewhere == 0, "and does so on the thread that uses it: \(elsewhere) saves elsewhere")
+            check(try ModelContext(container).fetchCount(FetchDescriptor<Note>()) == 2000, "everything was saved")
+            NotificationCenter.default.removeObserver(watch)
+            // Changed on some other thread and let go.
+            await Task.detached { let brief = ModelContext(container); brief.autosaveEnabled = true; brief.insert(Note(title: "brief")) }.value
+            own = nil
+            check(try ModelContext(container).fetchCount(FetchDescriptor<Note>()) == 2001, "a context that goes away saves what is left")
+            let worker = Worker(modelContainer: container)
+            await worker.leave("actor")
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let saved = await worker.saved
+            check(saved, "a model actor's context saves by itself")
+            check(try ModelContext(container).fetchCount(FetchDescriptor<Note>()) == 2002, "a model actor's change is in the store")
         }
         // In memory.
         let memory = try ModelContainer(for: Folder.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

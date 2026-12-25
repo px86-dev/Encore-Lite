@@ -39,6 +39,7 @@
     <string>/var/containers/Bundle/Application/</string>
     <string>/private/var/containers/Bundle/Application/</string>
     <string>/private/var/mobile/Library/Logs/CrashReporter/</string>
+    <string>/private/var/installd/Library/Logs/MobileInstallation/</string>
   </array>
   <!-- WebKit's out-of-process helpers and IOSurface, as used by other jailbreak apps signed as platform applications. -->
   <key>com.apple.security.exception.mach-lookup.global-name</key>

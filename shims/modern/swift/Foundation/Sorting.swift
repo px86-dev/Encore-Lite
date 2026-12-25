@@ -62,6 +62,15 @@ extension SortDescriptor {
         self = Self._encoreMake(keyPath, comparator.order, Self._encoreSelector(comparator))
     }
 
+    // The order counts, whatever the comparator's own is.
+    public init(_ keyPath: KeyPath<Compared, String>, comparator: String.StandardComparator = .localizedStandard, order: SortOrder) {
+        self = Self._encoreMake(keyPath, order, Self._encoreSelector(comparator))
+    }
+
+    public init(_ keyPath: KeyPath<Compared, String?>, comparator: String.StandardComparator = .localizedStandard, order: SortOrder) {
+        self = Self._encoreMake(keyPath, order, Self._encoreSelector(comparator))
+    }
+
     public var keyPath: PartialKeyPath<Compared>? {
         for child in Mirror(reflecting: self).children where child.label == "keyString" {
             if let key = child.value as? String { return _EncoreSortRegistry.shared.path(for: key) as? PartialKeyPath<Compared> }

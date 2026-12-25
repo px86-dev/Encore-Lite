@@ -24,7 +24,7 @@ COMPAT_LIB = ROOT / 'build/mobile/EncoreApps16.dylib'
 COMPAT = '/usr/lib/EncoreApps16.dylib'
 APPS = ['com.buffer.buffer', 'com.openai.chat', 'com.anthropic.claude', 'com.getdropbox.Dropbox', 'com.duolingo.DuolingoMobile',
         'com.google.gemini', 'com.facebook.hatch', 'com.ubercab.UberClient', 'com.linkedin.LinkedIn', 'co.anysphere.sand',
-        'com.todoist.ios', 'com.google.ios.youtube']
+        'com.todoist.ios', 'com.google.ios.youtube', 'org.linuxdo.community']
 
 
 def findings(work):

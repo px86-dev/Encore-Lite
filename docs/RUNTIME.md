@@ -536,6 +536,17 @@ Found for 0.4.9:
   change other data in its place: queries for a stand-in match nothing, it is left out of the question for access, and samples of it are not
   saved. `scripts/test_health_types.sh` checks that on the phone.
 
+Found for 0.4.10:
+
+- A framework of an app can pass on single symbols of system libraries through its table of exports, and the app's other programs then name
+  the framework as their source. LINUX DO has 1100 of them, 32 of which iOS 16 lacks (issue 23). The adapter reads such entries like imports and
+  points them at the library that has the symbol (`encore_parse_reexports` in `rewrite.cpp`, `parse_reexports` in `scripts/macho.py`).
+- `SortDescriptor(_:comparator:order:)` for a `String` key path is new in iOS 17. Its stand-in returned zeros, and SwiftData's fetch then crashed on
+  the empty descriptor (VirPulse, issue 17).
+- A `ModelContext` an app makes itself is used on whatever thread the app likes. Its autosave ran on Core Data's queue, beside changes on the main
+  thread. It now saves on the main thread for changes made there, on the queue for a model actor, and else when the app saves or lets go of it.
+- An install the system refuses never reaches `encore-patch`. Export Logs has the installer's errors now (`logs/failed-installs.log`).
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and there are no function plots.

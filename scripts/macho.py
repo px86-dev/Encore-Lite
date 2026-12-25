@@ -120,8 +120,67 @@ def parse_imports(data):
     return dict(ord_libs=ord_libs, entries=entries)
 
 
+def parse_reexports(data):
+    """Symbols a library passes on from another one, each by itself, through its table of exports: entries like parse_imports',
+    with fmt 4. Whoever imports them names the library that passes them on, so what iOS 16 lacks has to be put right there."""
+    ncmds, = struct.unpack_from('<I', data, 16)
+    off, libs, start, size = 32, [], 0, 0
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from('<II', data, off)
+        if cmd in DYLIB_CMDS:
+            s = off + struct.unpack_from('<I', data, off + 8)[0]
+            libs.append(bytes(data[s:data.index(b'\0', s)]).decode('utf-8', 'replace'))
+        elif cmd == 0x80000033:                 # LC_DYLD_EXPORTS_TRIE
+            start, size = struct.unpack_from('<II', data, off + 8)
+        elif cmd in (0x22, 0x80000022):         # LC_DYLD_INFO
+            start, size = struct.unpack_from('<II', data, off + 40)
+        off += cmdsize
+
+    def number(at):
+        value = shift = 0
+        while True:
+            b = data[at]
+            at += 1
+            value |= (b & 0x7f) << shift
+            shift += 7
+            if not b & 0x80:
+                return value, at
+
+    def word(at):
+        end = data.index(b'\0', at)
+        return bytes(data[at:end]).decode('utf-8', 'replace'), end + 1
+
+    entries, todo = [], [(0, '')] if size else []
+    while todo:
+        node, prefix = todo.pop()
+        terminal, at = number(start + node)
+        children = at + terminal
+        if terminal:
+            flags, at = number(at)
+            if flags & 8:
+                place = at
+                libord, at = number(at)
+                width = at - place
+                name = word(at)[0] or prefix
+                lib = libs[libord - 1] if 1 <= libord <= len(libs) else None
+                entries.append(dict(name=name, name_offset=None, libpath=lib, leaf=lib_leaf(lib) if lib else None,
+                                    libord=libord, weak=0, entry_off=place, width=width, weak_bit=0, fmt=4))
+        count, at = data[children], children + 1
+        for _ in range(count):
+            edge, at = word(at)
+            child, at = number(at)
+            todo.append((child, prefix + edge))
+    return entries
+
+
 def set_import_ordinal(data, ent, ordinal):
     """Point one import at a different dylib ordinal (keeps all other bits)."""
+    if ent['fmt'] == 4:                         # as many bytes as the old number took, 7 bits in each
+        if ordinal >> (7 * ent['width']):
+            return
+        for i in range(ent['width']):
+            data[ent['entry_off'] + i] = ordinal >> (7 * i) & 0x7f | (0x80 if i + 1 < ent['width'] else 0)
+        return
     if ent['fmt'] in (1, 2):
         v, = struct.unpack_from('<I', data, ent['entry_off'])
         v = (v & ~0xFF) | (ordinal & 0xFF)
@@ -144,6 +203,8 @@ def set_import_strong(data, ent):
 
 def set_import_weak(data, ent):
     """Mark one import weak so dyld binds it to NULL instead of failing launch."""
+    if ent['fmt'] == 4:
+        return
     if ent['fmt'] in (1, 2):
         v, = struct.unpack_from('<I', data, ent['entry_off'])
         struct.pack_into('<I', data, ent['entry_off'], v | ent['weak_bit'])

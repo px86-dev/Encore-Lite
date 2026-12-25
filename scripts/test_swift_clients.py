@@ -32,7 +32,7 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'visibility': 'mobile/ScrollVisibility.swift',
            'scroll': 'mobile/ScrollUpdates.swift', 'animation': 'mobile/AnimationCompletion.swift', 'scene': 'mobile/SceneChanges.swift', 'traits': 'mobile/TraitChanges.swift',
            'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
-           'async-errors': 'mobile/AsyncErrors.swift'}
+           'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift'}
 
 
 def lines(*cmd):

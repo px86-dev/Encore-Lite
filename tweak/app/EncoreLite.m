@@ -183,6 +183,21 @@ static BOOL concerns(NSData *report, NSArray<NSDictionary *> *apps) {
     }
     return NO;
 }
+// What the system's installer said about installs that failed: such an app never gets to encore-patch, so its logs do not name it.
+static NSString *const kInstaller = @"/private/var/installd/Library/Logs/MobileInstallation";
+static NSData *failedInstalls(void) {
+    NSMutableArray<NSString *> *failed = [NSMutableArray array];
+    for (NSString *name in @[@"mobile_installation.log.1", @"mobile_installation.log.0"]) @autoreleasepool {
+        NSData *data = [NSData dataWithContentsOfFile:[kInstaller stringByAppendingPathComponent:name]];
+        NSString *log = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] : nil;
+        for (NSString *line in [log componentsSeparatedByString:@"\n"]) {
+            if (![line containsString:@"ErrorDomain"] && ![line containsString:@" failed"] && ![line containsString:@"Install Failed"]) continue;
+            [failed addObject:line.length > 1500 ? [line substringToIndex:1500] : line];
+        }
+    }
+    if (failed.count > 100) [failed removeObjectsInRange:NSMakeRange(0, failed.count - 100)];
+    return failed.count ? [[failed componentsJoinedByString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding] : nil;
+}
 static NSString *const kZip = @"EncoreLite-logs-";
 static void removeZips(void) {
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:NSTemporaryDirectory() error:nil])
@@ -201,6 +216,9 @@ static NSURL *exportLogs(void) {
     add(@"/private/var/tmp/encore-launch.plist", @"state");
     add(stateFile(@"decrypting.log"), @"logs");
     for (NSString *name in @[@"status.plist", @"working.plist", @"result.plist", @"failures.plist", @"skip.plist"]) add(stateFile(name), @"state");
+    NSData *failed = failedInstalls();
+    [summary appendFormat:@"Installer log: %@\n", access([kInstaller stringByAppendingPathComponent:@"mobile_installation.log.0"].fileSystemRepresentation, R_OK) ? @(strerror(errno)) : failed ? @"has failed installs" : @"no failed installs"];
+    if (failed) [zip add:@"logs/failed-installs.log" data:failed];
     for (NSDictionary *app in apps) {
         NSString *identifier = text(app[@"id"]);
         NSData *record = [NSData dataWithContentsOfFile:stateFile([NSString stringWithFormat:@"apps/%@/record.plist", identifier])];
@@ -749,7 +767,7 @@ static NSString *const kClear = @"logs";    // a request without an app
 - (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)index { const NSInteger section = [self kind:index]; return section == SectionApps ? @"Apps for a newer iOS" : section == SectionFiles ? @"Files" : section == SectionLogs ? @"Logs" : nil; }
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)index {
     const NSInteger section = [self kind:index];
-    if (section == SectionLogs) return @"The exported zip has Encore's logs and the crash reports of the last week that concern it.";
+    if (section == SectionLogs) return @"The exported zip has Encore's logs, the installs iOS refused, and the crash reports of the last week that concern it.";
     if (section == SectionFiles) return nil;
     if (section == SectionApps) return _apps.count ? @"Tap an app to patch it or to put its App Store files back." : nil;
     if (section == SectionDecryptDay) return !hasDecryptDay() ? nil : _decryptDay.on
