@@ -4,6 +4,9 @@
 // meanwhile disturbs the decryption, which launches it too. The decryption's own launches are suspended ones and pass.
 #import "Waiting.h"
 #include <dlfcn.h>
+#include <errno.h>
+#include <notify.h>
+#include <signal.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
@@ -70,9 +73,36 @@ static BOOL held(id application) {
     return waits;
 }
 
+extern int proc_pidpath(int pid, void *buffer, uint32_t size);
+
+// An adapted app that found no hook library, because tweak injection is off for it (shims/mobile/HookNotice.c). Some work all the same:
+// speak up only if it is gone within seconds.
+static void watchWithoutHooks(int pid, int looks) {
+    static NSString *path;
+    if (looks == 40) {
+        char buffer[4096] = {0};
+        path = pid > 1 && proc_pidpath(pid, buffer, sizeof buffer) > 0 ? @(buffer) : nil;
+        if (![path containsString:@"/containers/Bundle/Application/"]) return;
+    }
+    if (kill(pid, 0) && errno == ESRCH) {
+        NSString *app = path.stringByDeletingLastPathComponent;
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"]];
+        NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
+        if (![name isKindOfClass:NSString.class] || !name.length) name = app.lastPathComponent.stringByDeletingPathExtension;
+        explain([NSString stringWithFormat:@"“%@” Needs Tweak Injection", name],
+                @"Encore Lite has to repair parts of iOS 16 while this app runs, and tweak injection is turned off for it. "
+                 "Turn it on for this app in your jailbreak’s settings (on RootHide: the app list), then open it again.", nil);
+    } else if (looks > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ watchWithoutHooks(pid, looks - 1); });
+}
+
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
         if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 16) return;
+        static int notices;
+        notify_register_dispatch("dev.px86.encore-lite.no-hooks", &notices, dispatch_get_main_queue(), ^(int token) {
+            uint64_t pid = 0;
+            if (!notify_get_state(token, &pid) && pid && pid < INT_MAX) @autoreleasepool { watchWithoutHooks((int)pid, 40); }
+        });
         {   // Icons: the home screen, the dock, the App Library.
             const char *name = "activateApplication:fromIcon:location:activationSettings:actions:"; SEL s = sel_registerName(name);
             __block IMP old = NULL;

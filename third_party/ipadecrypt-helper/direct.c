@@ -68,15 +68,15 @@ static int copy_range(int in, int out, char *buffer, off_t from, off_t to) {
 }
 
 // Runs in a process of its own: a page the kernel cannot decrypt ends it. The exit code says how far it came.
-enum { OK, FAIL_OPEN, FAIL_SIGNATURE, FAIL_MAP, FAIL_REMAP, FAIL_WRITE, FAIL_SAME };
-static const char *const kReasons[] = {"ok", "open", "signature", "map", "remap", "write", "still_encrypted"};
+enum { OK, FAIL_LAYOUT, FAIL_OPEN, FAIL_SIGNATURE, FAIL_MAP, FAIL_REMAP, FAIL_WRITE, FAIL_SAME };
+static const char *const kReasons[] = {"ok", "layout", "open", "signature", "map", "remap", "write", "still_encrypted"};
 
 static int decrypt_program(const char *src, const char *dst, const char *part) {
     int in = open(src, O_RDONLY);
     struct stat st;
     program_t p;
     if (in < 0 || fstat(in, &st) != 0 || !read_program(in, &p)) return FAIL_OPEN;
-    if ((p.cryptoff & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_OPEN;
+    if ((p.cryptoff & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_LAYOUT;
 
     fsignatures_t signature = { .fs_file_start = 0, .fs_blob_start = (void *)(uintptr_t)p.signature, .fs_blob_size = p.signature_size };
     if (fcntl(in, F_ADDFILESIGS_RETURN, &signature) == -1) return FAIL_SIGNATURE;

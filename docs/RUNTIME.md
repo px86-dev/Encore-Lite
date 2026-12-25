@@ -521,6 +521,14 @@ Found for 0.4.6:
 - GitHub's programs have `LC_DYLD_INFO` opcodes. The adapter turns them into chained fixups (`tweak/patcher/fixups.cpp`), and three
   run-time passes look at the second table of functions such programs have (`__la_symbol_ptr`).
 
+Found for 0.4.7:
+
+- Without tweak injection an app cannot load the jailbreak's hook library, and the repairs of the Swift runtime that need it are missing:
+  Muse, VirPulse and Claude end at random places (issue 16, on RootHide with injection off for the app; the same crashes on the test phone with
+  `/private/var/tmp/encore-no-hooks`, which makes `ElleKit.h` find nothing). An app may not change system code itself then. `HookNotice.c` tells
+  `EncoreLaunch`, which explains it if the app is gone within ten seconds.
+- 17 initializers and class methods that iOS 17 and 18 added to UIKit classes of iOS 16 (`NewerInitializers.m`; Stitch Fiddle, issue 20).
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and there are no function plots.

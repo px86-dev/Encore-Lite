@@ -4,6 +4,7 @@
 #include "inject.h"
 #include "fs.h"
 #include "log.h"
+#include "spawn.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -188,6 +189,13 @@ static int run_decrypt(const decrypt_args_t *a) {
             if (!now) break;
             idle = now < left ? 0 : idle + 1;
             left = now;
+        }
+        // On RootHide (issue 16) three launches showed no program to read, while the extensions, which are started and stopped
+        // before their first instruction, always did. That works for the app's own program too.
+        char name[512], program[4096];
+        if (spawn_find_main_name(bundle_dst, name, sizeof(name)) == 0) {
+            snprintf(program, sizeof(program), "%s/%s", bundle_dst, name);
+            if (fs_is_encrypted(program)) decrypt_bundle(a->bundle_src, bundle_dst, NULL);
         }
     }
     if (!a->skip_appex) {

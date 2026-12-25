@@ -61,11 +61,19 @@ an activity (16.2), the Dynamic Island (16.1) and widgets inside `if #available`
 No phone with iOS 16.0 was at hand. The stand-ins ran on iOS 16.7 in place of the system's own: a Live Activity from start to end, and the
 widgets of Muse, Todoist and Duolingo, which gave the same descriptions as with the system's. The path was checked with the shared cache of 16.0.3.
 
+## Apps from TrollStore (0.4.7)
+
+An app for iOS 17 or 18 that something else than the App Store installed is not encrypted and has another signature. It used to be left
+alone (issue 21) and ended at launch. It is adapted now like one from decrypt.day, without the mark: every program is signed again, and
+"Don't Adapt This App" puts the files back as they were installed.
+
 ## Decrypting without a launch
 
 Since 0.4.6 the helper (`direct.c`) maps each program of the app as iOS's loader does, asks the kernel to decrypt the mapping
 (`mremap_encrypted`) and writes down what it reads. The app does not run, so nothing depends on catching it. For GitHub's 67 programs the
 result is the same as from a launch, byte for byte. Launching, described next, is only for what is left after that.
+On RootHide the kernel does not allow the mapping (issue 16: "map"). If launching the app does not give its own program either, it is started and
+stopped before its first instruction, as its extensions are.
 
 ## Decrypting an app that does not stay suspended
 

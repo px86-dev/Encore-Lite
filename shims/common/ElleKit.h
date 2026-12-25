@@ -24,6 +24,7 @@ static inline void *encoreOpenHookLibrary(const char *root) {
 static inline EncoreHookFunction encoreHookFunction(void) {
     static EncoreHookFunction found;
     if (found) return found;
+    if (!access("/private/var/tmp/encore-no-hooks", F_OK)) return NULL;     // diagnostic: as in an app without tweak injection
     void *kit = encoreOpenHookLibrary("");
     if (!kit) kit = encoreOpenHookLibrary("/var/jb");
     Dl_info own;
