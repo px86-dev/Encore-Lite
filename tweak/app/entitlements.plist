@@ -33,11 +33,11 @@
   </array>
   <key>com.apple.security.exception.files.absolute-path.read-only</key>
   <array>
+    <string>/private/var/mobile/Containers/Shared/AppGroup/</string>
     <string>/Applications/</string>
     <string>/private/preboot/</string>
     <string>/var/containers/Bundle/Application/</string>
     <string>/private/var/containers/Bundle/Application/</string>
-    <string>/private/var/mobile/Containers/Shared/AppGroup/</string>
     <string>/private/var/mobile/Library/Logs/CrashReporter/</string>
   </array>
   <!-- WebKit's out-of-process helpers and IOSurface, as used by other jailbreak apps signed as platform applications. -->

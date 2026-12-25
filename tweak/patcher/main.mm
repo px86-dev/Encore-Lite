@@ -11,9 +11,13 @@
 //   encore-patch rewrite <app> <out> <data folder> <compat library> [--tbds <folder> --findings <tsv> --embed <libraries folder>
 //                        --again yes: <app> was patched before, --relocate yes: as on a rootful jailbreak]
 //   encore-patch metallib <in> <out>
+//
+// Started by itself:
+//   encore-patch notify <id> <title> <text>   a notification of the control app
 //   encore-patch probe <app>           findings for the app's binaries, as tab-separated lines
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <UserNotifications/UserNotifications.h>
 #include <TargetConditionals.h>
 #include <copyfile.h>
 #include <dlfcn.h>
@@ -27,10 +31,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 #include "metallib.h"
 #include "rewrite.h"
@@ -85,9 +92,11 @@ static NSString *const kMarkers = @"encore27/show-jailbreak";              // ne
 static NSString *const kWork = @"/private/var/tmp";
 static NSString *const kApps = @"/var/containers/Bundle/Application";
 static NSString *const kLaunchState = @"/private/var/tmp/encore-launch.plist";    // read by EncoreLaunch in SpringBoard: launch/Waiting.h
-// A file for each app whose switch was used in the control app (tweak/app/EncoreLite.m), with "leave" or "adapt" in it. launchd
+// The control app (tweak/app/EncoreLite.m) asks for something by leaving a file here, named after the app (serveRequests). launchd
 // starts this program when one appears.
 static NSString *const kChoices = @"/private/var/tmp/encore-choices";
+static NSString *const kLog = jailbreakPath(@"/var/log/encore-patch.log");              // where launchd puts what `auto` says
+static bool sAuto = false;
 
 [[noreturn]] static void fail(NSString *format, ...) {
     va_list args; va_start(args, format);
@@ -189,6 +198,37 @@ static int run(NSArray<NSString *> *args, NSString *stdoutPath = nil, NSString *
     raiseMemoryLimit(pid);
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+// --------------------------------------------------------------------------------------------- notifications
+
+@interface UNUserNotificationCenter (Private)
+- (instancetype)initWithBundleIdentifier:(NSString *)identifier;        // needs an entitlement that names it
+@end
+// A process of its own, so that nothing that goes wrong here reaches the patching. iOS shows it if the user allowed the control app to.
+static int postNotification(NSString *identifier, NSString *title, NSString *body) {
+#if TARGET_OS_OSX
+    say(@"  notification %@: %@ | %@", identifier, title, body); return 0;
+#else
+    alarm(10);
+    dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_NOW);
+    UNUserNotificationCenter *center = [[NSClassFromString(@"UNUserNotificationCenter") alloc] initWithBundleIdentifier:@"dev.px86.encorelite"];
+    UNMutableNotificationContent *content = [NSClassFromString(@"UNMutableNotificationContent") new];
+    // They came as file names do, with the accents apart.
+    content.title = title.precomposedStringWithCanonicalMapping; content.body = body.precomposedStringWithCanonicalMapping;
+    UNNotificationRequest *request = [NSClassFromString(@"UNNotificationRequest") requestWithIdentifier:identifier content:content trigger:nil];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0); __block NSError *failure = nil;
+    [center addNotificationRequest:request withCompletionHandler:^(NSError *error) { failure = error; dispatch_semaphore_signal(done); }];
+    const bool late = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    if (failure && !([failure.domain isEqual:@"UNErrorDomain"] && failure.code == 1 /* not allowed */)) say(@"  no notification: %@", failure.localizedDescription);
+    if (late || !center) say(@"  no notification: iOS did not answer");
+    return late || failure || !center;
+#endif
+}
+static void notify(NSString *identifier, NSString *title, NSString *body) {
+    if (!sAuto) return;                     // somebody types the commands, and sees what comes of them
+    if (body.length > 200) body = [[body substringToIndex:200] stringByAppendingString:@"…"];
+    run(@[NSBundle.mainBundle.executablePath, @"notify", identifier, title, body]);
 }
 
 // ------------------------------------------------------------------------------------------------- embedding
@@ -585,6 +625,12 @@ static bool makeTrustMarker(const App &a) {             // says whether it was m
     close(fd);
     return true;
 }
+// The libraries look for the jailbreak's function hook. Its folder has a new name after each RootHide jailbreak.
+static void noteRoot(const App &a, const struct stat &like) {
+    if (ENCORE_JAILBREAK != ENCORE_ROOTHIDE) return;
+    const char *root = jailbreakRoot().fileSystemRepresentation;
+    writeFile([[a.path stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:kRootNote], root, strlen(root), &like);
+}
 // Copies the package's files an app needs into it: `names` is relative to kLibraries and to kEmbedded.
 static void embed(const App &a, NSArray<NSString *> *names) {
     struct stat like, folder;
@@ -600,18 +646,24 @@ static void embed(const App &a, NSArray<NSString *> *names) {
         writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &like);
     }
     if (names.count) linkShort(a.path, &folder);
-    // The libraries look for the jailbreak's function hook. Its folder has a new name after each RootHide jailbreak.
-    if (ENCORE_JAILBREAK == ENCORE_ROOTHIDE && names.count) {
-        const char *root = jailbreakRoot().fileSystemRepresentation;
-        writeFile([[a.path stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:kRootNote], root, strlen(root), &like);
-    }
+    if (names.count) noteRoot(a, like);
 }
 // Identifies the version of the embedded files.
 static NSString *digestOf(NSArray<NSString *> *names) {
+    static NSMutableDictionary<NSString *, NSString *> *known = [NSMutableDictionary dictionary];       // asked for each app, and they are large
     NSMutableString *s = [NSMutableString string];
-    for (NSString *n in names) [s appendFormat:@"%@ %@\n", sha256([kLibraries stringByAppendingPathComponent:n]), n];
+    @synchronized (known) { for (NSString *n in names) {
+        if (!known[n]) known[n] = sha256([kLibraries stringByAppendingPathComponent:n]);
+        [s appendFormat:@"%@ %@\n", known[n], n];
+    } }
     if (ENCORE_JAILBREAK == ENCORE_ROOTHIDE) [s appendString:jailbreakRoot()];
     return s;
+}
+// On RootHide: the libraries in the app are these, but the jailbreak's folder has another name since. That is no update: without the new
+// name they do not find the function hooks.
+static bool onlyMoved(NSString *now, id recorded) {
+    if (ENCORE_JAILBREAK != ENCORE_ROOTHIDE || ![recorded isKindOfClass:NSString.class] || [now isEqual:recorded]) return false;
+    return [recorded hasPrefix:[now substringToIndex:now.length - jailbreakRoot().length]];
 }
 
 // Puts the kept files back. The main program goes last in both directions, so its state tells whether a swap finished.
@@ -646,10 +698,25 @@ static void writeSigned(std::vector<Change> &changes, NSString *folder, NSString
     }
 }
 
+// For the control app, which is not root: it reads these files in kState.
+//   status.plist    the apps that need a newer iOS, and what became of each (report)
+//   working.plist   what is being done at the moment
+//   result.plist    how its last requests ended, by app
+//   decrypting.log  what the helper says while it decrypts an app
+static void tell(NSString *name, id contents) {
+    NSString *path = [kState stringByAppendingPathComponent:name];
+    if ([contents writeToFile:path atomically:YES]) chmod(path.fileSystemRepresentation, 0644);
+}
+struct Working {
+    Working(const App &a, NSString *step) { tell(@"working.plist", @{@"id": a.identifier, @"step": step, @"pid": @(getpid())}); }
+    ~Working() { unlink([kState stringByAppendingPathComponent:@"working.plist"].fileSystemRepresentation); }
+};
+
 // Rewrites a patched app for this version of the package. Its programs are decrypted already, and until the new files are all
 // signed the app stays as it is. If this fails it keeps working the way it did.
 static void updateApp(const App &a, NSDictionary *record, const RewriteSettings &settings) {
     say(@"%@ %@: bringing it up to date", a.name, a.version);
+    Working working(a, @"Updating");
     NSString *work = [NSString stringWithFormat:@"%@/encore-patch-%d", kWork, getpid()], *folder = recordFolder(a.identifier);
     NSString *next = [work stringByAppendingPathComponent:@"new"], *previous = [work stringByAppendingPathComponent:@"previous"];
     remove(work); makeFolder(next); makeFolder(previous); chmod(work.fileSystemRepresentation, 0700);
@@ -670,6 +737,7 @@ static void updateApp(const App &a, NSDictionary *record, const RewriteSettings 
         for (auto &c : changes) {
             if (![c.path isEqual:a.executable]) [changed addObject:c.path];
             if ([names containsObject:c.path] || [c.path isEqual:a.executable]) continue;
+            if (record[@"discarded"]) { [names addObject:c.path]; continue; }
             NSString *to = [[folder stringByAppendingPathComponent:@"originals"] stringByAppendingPathComponent:c.path]; makeFolder(to.stringByDeletingLastPathComponent);
             remove(to);
             if (copyfile([a.path stringByAppendingPathComponent:c.path].fileSystemRepresentation, to.fileSystemRepresentation, nullptr, COPYFILE_ALL | COPYFILE_CLONE)) fail(@"cannot keep %@: %s", c.path, strerror(errno));
@@ -780,7 +848,10 @@ static void patchApp(const App &a, bool settle = false) {
     if (NSDictionary *unfinished = recordOf(a.identifier); unfinished && describes(unfinished, a)) putBack(a, unfinished);
     NSString *work = [NSString stringWithFormat:@"%@/encore-patch-%d", kWork, getpid()], *copy = [work stringByAppendingPathComponent:a.path.lastPathComponent];
     remove(work); makeFolder(work); chmod(work.fileSystemRepresentation, 0700);
-    NSString *log = [work stringByAppendingPathComponent:@"decrypt.log"];
+    Working working(a, a.decrypted ? @"Patching" : @"Decrypting");
+    // A new file each time, so that the control app can tell it from the one it was reading.
+    NSString *log = [kState stringByAppendingPathComponent:@"decrypting.log"]; unlink(log.fileSystemRepresentation);
+    if (int fd = open(log.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644); fd >= 0) { fchmod(fd, 0644); close(fd); }
     try {
         unsigned long long size = 0;
         for (NSString *rel in filesBelow(a.path)) size += [NSFileManager.defaultManager attributesOfItemAtPath:[a.path stringByAppendingPathComponent:rel] error:nil].fileSize;
@@ -882,6 +953,8 @@ static void restoreApp(NSString *identifier) {
     App a = findApp(identifier);
     if (!describes(record, a)) { remove(recordFolder(identifier)); fail(@"%@ was reinstalled or updated since; nothing to restore", a.name); }
     if (a.decrypted && a.major < 17) fail(@"%@ was only signed again, and does not open without that", a.name);
+    if (record[@"discarded"]) fail(@"the App Store files of %@ were deleted: get it from the App Store again", a.name);
+    Working working(a, @"Restoring");
     stopApp(a);
     if (a.decrypted && ![record[@"outside"] boolValue]) { makeFolder(waitingMark(identifier).stringByDeletingLastPathComponent); [NSData.data writeToFile:waitingMark(identifier) atomically:NO]; }
     putBack(a, record);
@@ -892,7 +965,7 @@ static void restoreApp(NSString *identifier) {
 static NSString *statePath(NSString *name) { return [kState stringByAppendingPathComponent:name]; }
 
 // An update of the package reaches apps that carry its libraries only when they are copied again.
-static void refreshEmbedded(const std::vector<App> &apps) {
+static void refreshEmbedded(const std::vector<App> &apps, bool manual) {
     if (!kEmbeds) return;
     for (auto &a : apps) @autoreleasepool {
         NSDictionary *record = recordOf(a.identifier);
@@ -906,6 +979,11 @@ static void refreshEmbedded(const std::vector<App> &apps) {
             if (![record[@"embedded"] count]) continue;
             NSString *now = digestOf(record[@"embedded"]);
             if ([now isEqual:record[@"library"]]) continue;
+            if (manual && !onlyMoved(now, record[@"library"])) {        // it keeps its libraries, but has to find the jailbreak
+                struct stat like;
+                if (!stat([a.path stringByAppendingPathComponent:a.executable].fileSystemRepresentation, &like)) noteRoot(a, like);
+                continue;
+            }
             embed(a, record[@"embedded"]);
             NSMutableDictionary *updated = [record mutableCopy]; updated[@"library"] = now;
             if (![updated writeToFile:[recordFolder(a.identifier) stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
@@ -916,6 +994,74 @@ static void refreshEmbedded(const std::vector<App> &apps) {
 
 static NSString *const kStopped = @"iOS stopped it before it was finished, probably because memory was short";
 static NSString *buildOf(const App &a) { return [NSString stringWithFormat:@"%@ %@", a.path, a.version]; }
+
+// The space that the kept files of an app take.
+static unsigned long long keptBytes(NSString *identifier) {
+    NSString *folder = [recordFolder(identifier) stringByAppendingPathComponent:@"originals"]; unsigned long long size = 0;
+    for (NSString *rel in [NSFileManager.defaultManager enumeratorAtPath:folder]) @autoreleasepool {
+        struct stat st; if (!lstat([folder stringByAppendingPathComponent:rel].fileSystemRepresentation, &st) && S_ISREG(st.st_mode)) size += (unsigned long long)st.st_blocks * 512;
+    }
+    return size;
+}
+// Frees that space. The app keeps working, but cannot be restored.
+static void discardKept(const App &a) {
+    NSString *folder = recordFolder(a.identifier); NSDictionary *record = recordOf(a.identifier);
+    if (!record && access(folder.fileSystemRepresentation, F_OK)) fail(@"no App Store files kept for %@", a.name);
+    if (!record || !describes(record, a)) { remove(folder); return; }          // copied before a patch that failed, or of another version
+    // As the App Store delivered it, with a record: a swap was cut off, and the next one starts from the kept files.
+    if (conditionOf(a) == Store) fail(@"%@ still needs them, patch it first", a.name);
+    NSMutableDictionary *updated = [record mutableCopy]; updated[@"discarded"] = @YES;
+    if (![updated writeToFile:[folder stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
+    remove([folder stringByAppendingPathComponent:@"originals"]);
+}
+
+static NSString *adapterNow() {
+    static NSString *const adapter = []() -> NSString * {
+        try { return adapterOf(settingsFrom(kData, kCompat)); } catch (const std::exception &) { return nil; }
+    }();
+    return adapter;
+}
+static bool outdated(const App &a, NSDictionary *record) {
+    if (!record || !describes(record, a)) return false;
+    if (adapterNow() && ![record[@"adapter"] isEqual:adapterNow()]) return true;
+    if (!kEmbeds || ![record[@"embedded"] count]) return false;
+    try { return ![digestOf(record[@"embedded"]) isEqual:record[@"library"]]; } catch (const std::exception &) { return false; }
+}
+// How failures.plist names the update of a patched app.
+static NSString *updateOf(const App &a, NSString *adapter) { return [NSString stringWithFormat:@"%@ %@", buildOf(a), adapter]; }
+
+// What the control app shows. `state`: unsupported, waiting, restored, failed, patched, outdated (patched by a version
+// that did it differently or had other libraries; with a `reason` if the update failed), elsewhere, changed or unreadable.
+// Always about what is installed now, and by one thread at a time (NewApps): an older list must not replace a newer one.
+static void report() {
+    static std::mutex one; std::lock_guard<std::mutex> lock(one);
+    NSArray *skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")];
+    NSDictionary *failures = [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")];
+    NSMutableArray *out = [NSMutableArray array];
+    for (auto &a : installedApps()) @autoreleasepool {
+        if ((a.major < 17 && !a.decrypted) || access(a.path.fileSystemRepresentation, F_OK)) continue;
+        NSDictionary *record = recordOf(a.identifier), *failure = failures[a.identifier];
+        const bool ours = record && describes(record, a);
+        const Condition c = conditionOf(a); NSString *state = @"unreadable";
+        if (c == Unreadable && access([a.path stringByAppendingPathComponent:a.executable].fileSystemRepresentation, F_OK)) continue;  // still arriving
+        const bool old = c == Patched && outdated(a, record);
+        const bool busy = [[NSDictionary dictionaryWithContentsOfFile:statePath(@"working.plist")][@"id"] isEqual:a.identifier]
+            && [failure[@"reason"] isEqual:kStopped];              // counted before it started: no failure yet
+        const bool failed = !busy && (old || c == Store) && [failure[@"build"] isEqual:old && adapterNow() ? updateOf(a, adapterNow()) : buildOf(a)];
+        if (c == Patched) state = old ? @"outdated" : ours ? @"patched" : @"elsewhere";
+        else if (c == Foreign) state = @"changed";
+        else if (a.major >= 26) state = @"unsupported";
+        else if (c == Store) state = [skipped containsObject:a.identifier] ? @"restored" : failed ? @"failed" : @"waiting";
+        NSMutableDictionary *entry = [@{@"id": a.identifier, @"name": a.name, @"minimum": a.minimum, @"state": state, @"restorable": @(ours && c != Store && !record[@"discarded"]),
+                                        @"kept": @(keptBytes(a.identifier))} mutableCopy];
+        if (kEmbeds && ours && [record[@"embedded"] count]) entry[@"libraries"] = @YES;          // "libraries" can be asked for
+        entry[@"version"] = infoOf(a.path)[@"CFBundleShortVersionString"] ?: a.version;
+        if (c == Patched && ours && [record[@"date"] isKindOfClass:NSDate.class]) entry[@"date"] = record[@"date"];
+        if (failed) { entry[@"reason"] = failure[@"reason"] ?: @""; entry[@"tries"] = @([failure[@"tries"] intValue]); }
+        [out addObject:entry];
+    }
+    tell(@"status.plist", out);
+}
 
 // Tells EncoreLaunch which apps not to hold back, although they are as the App Store delivered them: those the user restored, and
 // those that failed `tries` times, with the reason. Paths, because an update of an app has another one and is new again.
@@ -930,12 +1076,16 @@ static void publish(const std::vector<App> &apps, NSArray *skipped, NSDictionary
     [@{@"left": left, @"failed": failed} writeToFile:kLaunchState atomically:YES];
     chmod(kLaunchState.fileSystemRepresentation, 0644);
     [names writeToFile:statePath(@"names.plist") atomically:YES];       // of what is installed, for the list in the control app
+    report();
+}
+static void publishNow() {
+    publish(installedApps(), [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")], [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
 }
 
 // Versions before 0.3.2 left libraries alone that needed no rewriting, and 0.3.2 universal ones. Such an app goes back to its App Store files, to be patched anew.
 static void undoHalfSigned(const App &a) {
     NSDictionary *record = recordOf(a.identifier);
-    if (!signsEverything() || !record || record[@"allSigned"] || !describes(record, a) || conditionOf(a) != Patched) return;
+    if (!signsEverything() || !record || record[@"allSigned"] || record[@"discarded"] || !describes(record, a) || conditionOf(a) != Patched) return;
     if (storeLibraries(a, nil).count) { say(@"%@: patching it again, its libraries were not all signed", a.name); stopApp(a); putBack(a, record); return; }
     NSMutableDictionary *checked = [record mutableCopy]; checked[@"allSigned"] = @0;
     [checked writeToFile:[recordFolder(a.identifier) stringByAppendingPathComponent:@"record.plist"] atomically:YES];
@@ -949,6 +1099,7 @@ static void separately(const App &a, bool update, bool settle) {
     NSString *said = [NSString stringWithContentsOfFile:reason encoding:NSUTF8StringEncoding error:nil];
     unlink(reason.fileSystemRepresentation);
     if (!status) return;
+    unlink(statePath(@"working.plist").fileSystemRepresentation);              // an ended one could not remove it
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kWork error:nil])        // what an ended one left
         if ([name hasPrefix:@"encore-patch-"]) remove([kWork stringByAppendingPathComponent:name]);
     if (said.length) fail(@"%@", said);
@@ -975,27 +1126,130 @@ static void setSkipped(NSString *identifier, bool skipped) {
     NSMutableArray *list = [NSMutableArray arrayWithContentsOfFile:path] ?: [NSMutableArray array];
     [list removeObject:identifier]; if (skipped) [list addObject:identifier];
     makeFolder(kState); [list writeToFile:path atomically:YES];
-    publish(installedApps(), list, [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
+    publishNow();
 }
 
-// What the user chose in the control app: to leave an app as the App Store delivers it, or to adapt it after all.
-static bool applyChoices(NSMutableDictionary *failures) {
+// Keeps the newest lines of the log. In place, because launchd has it open for us (automatic() makes that append).
+static void shortenLog(off_t most = 256 << 10, size_t keep = 192 << 10) {
+    int fd = open(kLog.fileSystemRepresentation, O_RDWR | O_NOFOLLOW | O_CLOEXEC); struct stat st;
+    if (fd < 0) return;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > most) {
+        std::string end(keep, 0); ssize_t got = keep ? pread(fd, &end[0], keep, st.st_size - (off_t)keep) : 0;
+        if (got == (ssize_t)keep) {
+            size_t line = end.find('\n'); end.erase(0, line == std::string::npos ? 0 : line + 1);
+            if (pwrite(fd, end.data(), end.size(), 0) == (ssize_t)end.size()) ftruncate(fd, (off_t)end.size());
+        }
+    }
+    close(fd);
+}
+static void clearLogs() {
+    shortenLog(0, 0);
+    unlink(kDecryptLog.fileSystemRepresentation); unlink([kState stringByAppendingPathComponent:@"decrypting.log"].fileSystemRepresentation);
+    say(@"logs cleared");
+}
+
+// The control app asks by leaving a file in kChoices, named after the app, that says "adapt" (patch it, or update its patch), "leave"
+// (as the App Store delivers it, from now on), "discard" (the kept files) or "libraries" (copy ours into it again). Or one that says
+// "clear-logs", or "clean", for what a run that was cut off left in kWork: automaticPass has just removed that when it gets here.
+// Anyone may write there, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps.
+// While this file is there, an app that is patched already is only updated when that is asked for. The control app makes and removes
+// it, which starts a run.
+static NSString *const kManual = [kChoices stringByAppendingPathComponent:@".manual"];
+static bool manualUpdates() { struct stat st; return !lstat(kManual.fileSystemRepresentation, &st); }
+static NSArray<NSString *> *requests() {
+    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil];
+    return [names filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"NOT SELF BEGINSWITH '.'"]];         // .x: being written
+}
+// Anyone may write to kWork too, and put a link in the place of this folder. What follows it would then be done to another folder: it is
+// opened to everyone and emptied. So it has to be a folder, and root's, which nobody else can move away because kWork is sticky.
+static bool ownChoices() {
+    const char *path = kChoices.fileSystemRepresentation;
+    for (int look = 0; look < 3; look++) {
+        mkdir(path, 0777);
+        int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC); struct stat opened, there;
+        if (fd >= 0) {
+            const bool ours = !fchown(fd, 0, 0) && !fchmod(fd, 0777) && !fstat(fd, &opened) && !lstat(path, &there)
+                && opened.st_dev == there.st_dev && opened.st_ino == there.st_ino;
+            close(fd);
+            if (ours) return true;
+        } else unlink(path);                // the link itself, or a file
+    }
+    return false;
+}
+static int sUpdated = 0;                    // by themselves, since the last notification about that
+static void tellFailure(const App &a, bool update, NSString *reason, bool again) {
+    notify(a.identifier, [NSString stringWithFormat:update ? @"%@ was not updated" : @"%@ could not be patched", a.name],
+           [NSString stringWithFormat:@"%@.%@%@", reason, update ? @" It keeps its older patch." : @"", again ? @" It will be tried again by itself." : @""]);
+}
+static void forgetFailure(NSString *identifier) {
+    NSString *file = statePath(@"failures.plist");
+    NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:file];
+    [failures removeObjectForKey:identifier]; [failures writeToFile:file atomically:YES];
+}
+static void serve(NSString *identifier, NSString *action) {
+    if ([action isEqual:@"clean"]) return;
+    if ([action isEqual:@"clear-logs"]) { clearLogs(); return; }
+    App a = findApp(identifier); NSDictionary *record = recordOf(identifier);
+    if ([action isEqual:@"leave"]) {
+        if (record && conditionOf(a) == Patched) restoreApp(identifier);
+        setSkipped(identifier, true); forgetFailure(identifier);
+        say(@"%@: left alone from now on", a.name);
+        return;
+    }
+    if ([action isEqual:@"discard"]) { discardKept(a); return; }
+    if ([action isEqual:@"libraries"]) {
+        if (conditionOf(a) != Patched || !record || !describes(record, a)) fail(@"%@ is not patched", a.name);
+        if (!kEmbeds || ![record[@"embedded"] count]) fail(@"%@ has no libraries of Encore Lite in it", a.name);
+        Working working(a, @"Updating");
+        stopApp(a);                         // a running one would go on with the old ones
+        embed(a, record[@"embedded"]);
+        NSMutableDictionary *updated = [record mutableCopy]; updated[@"library"] = digestOf(record[@"embedded"]); updated[@"date"] = NSDate.date;
+        if (![updated writeToFile:[recordFolder(identifier) stringByAppendingPathComponent:@"record.plist"] atomically:YES]) fail(@"cannot write the record");
+        notify(identifier, [a.name stringByAppendingString:@" is ready"], @"Its libraries were installed again.");
+        return;
+    }
+    setSkipped(identifier, false);
+    const bool update = conditionOf(a) == Patched;
+    // Asked for while an automatic pass was at it.
+    if (update && record && describes(record, a) && adapterNow() && !outdated(a, record)) return;
+    NSString *file = statePath(@"failures.plist");
+    NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:file] ?: [NSMutableDictionary dictionary];
+    // Asked for again after a failure: accept libraries that could not be decrypted, as the last automatic try does.
+    const bool again = [failures[identifier][@"build"] isEqual:buildOf(a)];
+    try {
+        if (update) undoHalfSigned(a);
+        separately(a, update && conditionOf(a) == Patched, again);
+        [failures removeObjectForKey:identifier];
+        notify(identifier, [a.name stringByAppendingString:update ? @" is updated" : @" is ready"], update ? @"Its patch is up to date." : @"It is patched and can be opened.");
+    }
+    catch (const std::exception &e) {
+        // Three tries: the next is up to the user.
+        NSString *build = conditionOf(a) == Store ? buildOf(a) : update && adapterNow() ? updateOf(a, adapterNow()) : nil;
+        if (build) { failures[identifier] = @{@"build": build, @"tries": @3, @"reason": @(e.what()) ?: @""}; [failures writeToFile:file atomically:YES]; }
+        tellFailure(a, update, @(e.what()), false);
+        throw;
+    }
+    [failures writeToFile:file atomically:YES];
+}
+// Says whether there was anything to do.
+static bool serveRequests() {
     bool any = false;
-    for (NSString *identifier in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil]) @autoreleasepool {
-        NSString *file = [kChoices stringByAppendingPathComponent:identifier];
-        NSString *choice = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
-        try {
-            App a = findApp(identifier);
-            if ([choice isEqual:@"leave"]) {
-                if (conditionOf(a) == Patched) restoreApp(identifier);
-                setSkipped(identifier, true);
-                say(@"%@: left alone from now on", a.name);
-            } else if ([choice isEqual:@"adapt"]) { setSkipped(identifier, false); say(@"%@: to be adapted", a.name); }
-            [failures removeObjectForKey:identifier];
-            [failures writeToFile:statePath(@"failures.plist") atomically:YES];
-            any = true;
-        } catch (const std::exception &e) { say(@"%@: %s", identifier, e.what()); }
-        remove(file);
+    for (NSString *identifier in requests()) @autoreleasepool {
+        NSString *path = [kChoices stringByAppendingPathComponent:identifier]; char what[16] = {0}; struct stat st;
+        int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (fd >= 0) { if (fstat(fd, &st) || !S_ISREG(st.st_mode) || read(fd, what, sizeof what - 1) < 0) what[0] = 0; close(fd); }
+        remove(path);                       // first, so that a request that ends badly is not repeated
+        NSString *action = [@(what) ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs"] containsObject:action]) continue;
+        say(@"%@: asked for: %@", identifier, action);
+        NSString *error = @""; any = true;
+        try { serve(identifier, action); } catch (const std::exception &e) { error = @(e.what()) ?: @"unknown error"; say(@"%@: %@", identifier, error); }
+        publishNow();
+        NSMutableDictionary *results = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"result.plist")] ?: [NSMutableDictionary dictionary];
+        for (NSString *old in results.allKeys)
+            if (![results[old] isKindOfClass:NSDictionary.class] || [results[old][@"date"] timeIntervalSinceNow] < -3600) [results removeObjectForKey:old];
+        results[identifier] = @{@"action": action, @"error": error, @"date": NSDate.date};
+        tell(@"result.plist", results);
     }
     return any;
 }
@@ -1004,16 +1258,17 @@ static bool applyChoices(NSMutableDictionary *failures) {
 // (the phone may have been locked), three times for each version.
 // Says whether another pass is needed: launchd does not report apps that arrive meanwhile.
 static bool automaticPass() {
+    shortenLog();
     for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kWork error:nil])        // of a killed run
         if ([name hasPrefix:@"encore-patch-"]) remove([kWork stringByAppendingPathComponent:name]);
+    serveRequests();
     sleep(4);                               // an app is registered shortly after its folder appears
     const struct timespec before = appsChanged();
-    int patched = 0; auto apps = installedApps();
-    refreshEmbedded(apps);
+    int patched = 0; auto apps = installedApps(); const bool manual = manualUpdates();
+    refreshEmbedded(apps, manual);
     NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")] ?: [NSMutableDictionary dictionary];
-    applyChoices(failures);
     NSArray *skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")];
-    for (auto &a : apps) if (![skipped containsObject:a.identifier]) @autoreleasepool {
+    for (auto &a : apps) if (!manual && ![skipped containsObject:a.identifier]) @autoreleasepool {
         try { undoHalfSigned(a); } catch (const std::exception &e) { say(@"%@: %s", a.name, e.what()); }
     }
     std::unique_ptr<RewriteSettings> settings; NSString *adapter = nil;
@@ -1024,7 +1279,12 @@ static bool automaticPass() {
     for (bool update : {false, true}) for (bool late : {false, true}) for (auto &a : apps) if (stopped(a) == late && (a.major >= 17 || (a.decrypted && !update)) && a.major < 26 && ![skipped containsObject:a.identifier]) todo.push_back({a, update});
     bool chosen = false;
     for (auto &[a, update] : todo) @autoreleasepool {
-        if (applyChoices(failures)) { chosen = true; skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")]; }     // not only after all the others
+        if (serveRequests()) {              // somebody waits for those: not only after all the others
+            chosen = true; skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")];
+            failures = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")] ?: [NSMutableDictionary dictionary];
+        }
+        shortenLog();
+        if (update && manualUpdates()) break;
         if ([skipped containsObject:a.identifier]) continue;
         NSDictionary *record = nil;
         if (conditionOf(a) != (update ? Patched : Store)) continue;
@@ -1033,34 +1293,69 @@ static bool automaticPass() {
             if (!settings) { settings = std::make_unique<RewriteSettings>(settingsFrom(kData, kCompat)); adapter = adapterOf(*settings); }
             if ([record[@"adapter"] isEqual:adapter]) continue;
         }
-        NSString *build = [buildOf(a) stringByAppendingString:update ? [@" " stringByAppendingString:adapter] : @""];
+        NSString *build = update ? updateOf(a, adapter) : buildOf(a);
         NSDictionary *failure = failures[a.identifier]; int tries = [failure[@"build"] isEqual:build] ? [failure[@"tries"] intValue] : 0;
         if (tries >= 3) continue;
         // Counted before it starts, for the case that this program is ended meanwhile.
         failures[a.identifier] = @{@"build": build, @"tries": @(tries + 1), @"reason": kStopped};
         [failures writeToFile:statePath(@"failures.plist") atomically:YES];
-        try { separately(a, update, tries == 2); patched++; [failures removeObjectForKey:a.identifier]; }
+        try {
+            separately(a, update, tries == 2);
+            if (update) sUpdated++;
+            else notify(a.identifier, [a.name stringByAppendingString:@" is ready"], @"It is patched and can be opened.");
+            patched++; [failures removeObjectForKey:a.identifier];
+        }
         catch (const std::exception &e) {
             say(@"%@: %s", a.name, e.what());
             failures[a.identifier] = @{@"build": build, @"tries": @(tries + 1), @"reason": @(e.what())};
+            if (tries != 1) tellFailure(a, update, @(e.what()), tries == 0);        // the first time and the last
         }
         [failures writeToFile:statePath(@"failures.plist") atomically:YES];
+        report();
     }
     const struct timespec now = appsChanged();
-    const bool again = patched || chosen || [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil].count || now.tv_sec != before.tv_sec || now.tv_nsec != before.tv_nsec;
+    const bool again = patched || chosen || requests().count || manual != manualUpdates() || now.tv_sec != before.tv_sec || now.tv_nsec != before.tv_nsec;
     if (!again) publish(apps, skipped, failures, 1);        // what failed waits for half an hour
+    if (!again && sUpdated) {
+        notify(@"updates", @"Patches updated", [NSString stringWithFormat:@"%d %s up to date with this version of Encore Lite.", sUpdated, sUpdated == 1 ? "app is" : "apps are"]);
+        sUpdated = 0;
+    }
     // Forget the files of apps that are gone.
     NSMutableSet *present = [NSMutableSet set]; for (auto &a : apps) [present addObject:a.identifier];
     if (present.count) for (NSString *identifier in [NSFileManager.defaultManager contentsOfDirectoryAtPath:statePath(@"apps") error:nil])
         if (![present containsObject:identifier]) remove(recordFolder(identifier));
     return again;
 }
+// Lists apps that arrive while another one is patched, which takes minutes. They are patched in the next pass.
+class NewApps {
+    std::atomic<bool> stop{false}; std::thread thread;
+    void watch() {
+        struct timespec seen = appsChanged(); int due = 0;
+        while (!stop) @autoreleasepool {
+            usleep(500000);
+            const struct timespec now = appsChanged();
+            // Its files may follow shortly after its folder: look for some seconds.
+            if (now.tv_sec != seen.tv_sec || now.tv_nsec != seen.tv_nsec) { seen = now; due = 12; }
+            if (due && due-- % 4 == 0) try { report(); } catch (const std::exception &) {}
+        }
+    }
+public:
+    NewApps() : thread([this] { watch(); }) {}
+    ~NewApps() { stop = true; thread.join(); }
+};
 static int automatic() {
-    mkdir(kChoices.fileSystemRepresentation, 0777); chmod(kChoices.fileSystemRepresentation, 0777);     // launchd watches it, the control app writes there
+    sAuto = true;
+    for (int fd : {1, 2}) if (int flags = fcntl(fd, F_GETFL); flags >= 0) (void)fcntl(fd, F_SETFL, flags | O_APPEND);
+    if (!ownChoices()) say(@"%@ cannot be used: %s", kChoices, strerror(errno));      // launchd watches it, the control app writes there
     // At once, so that nobody opens an app before the first pass looks at it: after an installation of the package there is no list.
-    publish(installedApps(), [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")], [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
-    while (automaticPass()) {}
-    return 0;
+    publishNow();
+    // launchd forgets what changes while this runs. So look once more after the last pass, which may end with a notification.
+    for (;;) {
+        struct timespec seen; bool manual;
+        { NewApps watcher; do { seen = appsChanged(); manual = manualUpdates(); } while (automaticPass()); }
+        const struct timespec now = appsChanged();
+        if (!requests().count && manual == manualUpdates() && now.tv_sec == seen.tv_sec && now.tv_nsec == seen.tv_nsec) return 0;
+    }
 }
 
 static int restoreAll() {
@@ -1094,8 +1389,9 @@ int main(int argc, char **argv) {
                 }
                 return 0;
             }
+            if ([command isEqual:@"notify"] && argc == 5) return postNotification(args[2], args[3], args[4]);
             if ([command isEqual:@"probe"] && argc == 3) return probe(args[2]);
-            if ([command isEqual:@"patch"] && argc == 3) { int l = lockState(); setSkipped(args[2], false); patchApp(findApp(args[2])); close(l); return 0; }
+            if ([command isEqual:@"patch"] && argc == 3) { int l = lockState(); setSkipped(args[2], false); patchApp(findApp(args[2])); publishNow(); close(l); return 0; }
             if ([command isEqual:@"restore"] && argc == 3) { int l = lockState(); restoreApp(args[2]); setSkipped(args[2], true); close(l); return 0; }
             if ([command isEqual:@"restore-all"] && argc == 2) { int l = lockState(), r = restoreAll(); close(l); return r; }
             if ([command isEqual:@"one"] && argc == 5) return one(args[2], args[3], args[4]);          // for auto, which has the lock

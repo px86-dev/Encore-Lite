@@ -22,6 +22,8 @@ def target_platform(path, device=False, *, preserve_minimum=False):
             old = data[start:data.index(0, start, end)].decode()
             new = re.sub(r'^(?:/System/iOSSupport)?(/System/Library/Frameworks/[^/]+\.framework)/Versions/[^/]+/', r'\1/', old)
             new = re.sub(r'^/System/iOSSupport(/usr/lib/swift/)', r'\1', new)   # Catalyst Swift overlays
+            # Some symbols name UIKit a second time, the way older systems have it.
+            new = re.sub(r'^/System/iOSSupport(/System/Library/Frameworks/[^/]+\.framework/[^/]+)$', r'\1', new)
             if '/AppKit.framework/' in new or '/iOSSupport/' in new:
                 raise ValueError(f'Desktop dependency in phone build: {new}')
             if new != old:
