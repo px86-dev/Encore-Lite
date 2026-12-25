@@ -13,8 +13,8 @@
 namespace {
 
 enum : uint32_t {
-    MAGIC = 0xFEEDFACF, LC_SEGMENT = 0x19, LC_DYLIB = 0xC, LC_WEAK = 0x80000018, LC_REEXPORT = 0x8000001F, LC_UPWARD = 0x80000023,
-    LC_LAZY = 0x20, LC_ID = 0xD, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
+    MAGIC = 0xFEEDFACF, MH_EXECUTE = 2, LC_SEGMENT = 0x19, LC_DYLIB = 0xC, LC_WEAK = 0x80000018, LC_REEXPORT = 0x8000001F, LC_UPWARD = 0x80000023,
+    LC_LAZY = 0x20, LC_ID = 0xD, LC_RPATH = 0x8000001C, LC_CHAINED = 0x80000034, LC_SYMBOLS = 0x2, READ_ONLY = 0x10,
 };
 [[noreturn]] void fail(const std::string &why) { throw std::runtime_error(why); }
 
@@ -166,6 +166,42 @@ std::string encore_library_leaf(const std::string &path) {
 
 bool encore_is_macho(const Bytes &d) { return d.size() >= 32 && load<uint32_t>(d, 0) == MAGIC; }
 
+bool encore_is_executable(const Bytes &d) { return encore_is_macho(d) && load<uint32_t>(d, 12) == MH_EXECUTE; }
+
+bool encore_has_rpath(const Bytes &d, const std::string &rpath) {
+    if (!encore_is_macho(d)) return false;
+    bool found = false;
+    eachCommand(d, [&](uint32_t cmd, uint32_t size, uint64_t at) {
+        if (cmd != LC_RPATH) return;
+        uint32_t off = load<uint32_t>(d, at + 8);
+        if (off >= 12 && off < size && cstring(d, at + off) == rpath) found = true;
+    });
+    return found;
+}
+
+uint64_t encore_header_size(const Bytes &d, const std::map<std::string, std::string> &paths) {
+    uint64_t size = 32ULL + load<uint32_t>(d, 20);
+    eachCommand(d, [&](uint32_t cmd, uint32_t old, uint64_t at) {
+        if (!isLoad(cmd)) return;
+        const uint32_t name = load<uint32_t>(d, at + 8);
+        if (name < 24 || name >= old) return;
+        auto it = paths.find(cstring(d, at + name));
+        if (it != paths.end()) size += ((name + it->second.size() + 1 + 7) & ~7ULL) - old;
+    });
+    return size;
+}
+
+uint64_t encore_header_room(const Bytes &d) {
+    uint64_t first = d.size();
+    eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (cmd != LC_SEGMENT) return;
+        auto note = [&](uint64_t offset) { if (offset) first = std::min(first, offset); };
+        note(load<uint64_t>(d, at + 40));
+        for (uint32_t i = 0, n = load<uint32_t>(d, at + 64); i < n; i++) note(load<uint32_t>(d, at + 72 + (uint64_t)i * 80 + 48));
+    });
+    return first;
+}
+
 bool encore_is_encrypted(const Bytes &d) {
     bool yes = false;
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == 0x21 || cmd == 0x2C) yes = load<uint32_t>(d, at + 16) != 0; });
@@ -216,12 +252,12 @@ void encore_read_library(const Bytes &d, std::unordered_set<std::string> &export
     });
 }
 
-Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys, bool widget,
+Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findings &found, ExportSource &sys, bool widget,
                            RewriteReport &report) {
     ImportTable info = encore_parse_imports(original);
     const std::vector<std::string> libs = info.libraries;
     if (encore_is_encrypted(original)) fail("still encrypted");
-    Bytes data = original;
+    Bytes data = std::move(original);
     const uint32_t ncmds = load<uint32_t>(data, 16), sizeofcmds = load<uint32_t>(data, 20);
 
     auto inExports = [&](const std::string &n) { return S.compatExports.count(n) != 0; };
@@ -238,16 +274,16 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     auto absentFramework = [&](const std::string &path) { return starts(path, "/System/Library/Frameworks/") && !sys.ships(path); };
 
     uint64_t firstData = 0;
-    eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) {
+    eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd == LC_SEGMENT) {
-            char name[17] = {}; memcpy(name, original.data() + at + 8, 16);
-            uint32_t flags = load<uint32_t>(original, at + 68);
+            char name[17] = {}; memcpy(name, data.data() + at + 8, 16);
+            uint32_t flags = load<uint32_t>(data, at + 68);
             if (!strcmp(name, "__DATA_CONST") && flags & READ_ONLY) store<uint32_t>(data, at + 68, flags & ~READ_ONLY);
             auto note = [&](uint64_t offset) { if (offset && (!firstData || offset < firstData)) firstData = offset; };
-            note(load<uint64_t>(original, at + 40));
-            for (uint32_t i = 0, n = load<uint32_t>(original, at + 64); i < n; i++) note(load<uint32_t>(original, at + 72 + (uint64_t)i * 80 + 48));
+            note(load<uint64_t>(data, at + 40));
+            for (uint32_t i = 0, n = load<uint32_t>(data, at + 64); i < n; i++) note(load<uint32_t>(data, at + 72 + (uint64_t)i * 80 + 48));
         } else if (cmd == LC_DYLIB) {
-            std::string path = cstring(original, at + load<uint32_t>(original, at + 8));
+            std::string path = cstring(data, at + load<uint32_t>(data, at + 8));
             bool weak = starts(path, "/usr/lib/encore-");
             // A system library iOS 16 does not ship would stop dyld; its imports are redirected or weak below.
             if (starts(path, "/System/Library/") || starts(path, "/usr/lib/swift/"))
@@ -328,7 +364,7 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     }
 
     std::string own;                                         // this library's own name
-    eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == LC_ID) own = encore_library_leaf(cstring(original, at + load<uint32_t>(original, at + 8))); });
+    eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) { if (cmd == LC_ID) own = encore_library_leaf(cstring(data, at + load<uint32_t>(data, at + 8))); });
     for (auto &e : info.entries) {
         auto it = kRenamed.find(e.name);
         if (it == kRenamed.end()) continue;
@@ -336,7 +372,7 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
         // An app on iOS 16's SwiftUI told that its minimum is available would reach newer SwiftUI that is not there.
         if (e.name == "__availability_version_check" && !widget) {
             if (kPerception.count(own)) replacement = "_encore_observation_check";
-            else if (containsPerception(original)) replacement = "_encore_perception_check";
+            else if (containsPerception(data)) replacement = "_encore_perception_check";
             else continue;
         }
         if (!inExports(replacement)) continue;
@@ -422,7 +458,7 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &S, cons
     return data;
 }
 
-Bytes encore_move_libraries(const Bytes &original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved) {
+Bytes encore_move_libraries(Bytes original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved) {
     if (load<uint32_t>(original, 0) != MAGIC) fail("not a thin arm64 Mach-O");
     const uint64_t oldEnd = 32 + (uint64_t)load<uint32_t>(original, 20);
     uint64_t firstData = original.size();
@@ -453,7 +489,7 @@ Bytes encore_move_libraries(const Bytes &original, const std::map<std::string, s
     });
     if (found.empty()) return original;
     if (32 + commands.size() > firstData) fail("no header room for the libraries' new paths");
-    Bytes data = original;
+    Bytes data = std::move(original);
     memset(data.data() + 32, 0, std::max<uint64_t>(oldEnd - 32, commands.size()));
     memcpy(data.data() + 32, commands.data(), commands.size());
     store<uint32_t>(data, 20, (uint32_t)commands.size());
@@ -471,7 +507,7 @@ std::string encore_present_path(const std::string &path, ExportSource &sys) {
     return it != earlier.end() && !sys.ships(path) && sys.ships(it->second) ? it->second : path;
 }
 
-Bytes encore_present_libraries(const Bytes &original, ExportSource &sys, bool &changed) {
+Bytes encore_present_libraries(Bytes original, ExportSource &sys, bool &changed) {
     std::map<std::string, std::string> paths; std::set<std::string> moved;
     eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (!isLoad(cmd)) return;
@@ -479,7 +515,7 @@ Bytes encore_present_libraries(const Bytes &original, ExportSource &sys, bool &c
         if (present != path) paths[path] = present;
     });
     changed = !paths.empty();
-    return changed ? encore_move_libraries(original, paths, moved) : original;
+    return changed ? encore_move_libraries(std::move(original), paths, moved) : original;
 }
 
 bool encore_requires(const Bytes &d, const std::map<std::string, std::string> &paths) {

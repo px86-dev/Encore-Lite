@@ -50,10 +50,16 @@ using Bytes = std::vector<uint8_t>;
 
 std::string encore_library_leaf(const std::string &path);
 bool encore_is_macho(const Bytes &data);
+bool encore_is_executable(const Bytes &data);
+bool encore_has_rpath(const Bytes &data, const std::string &rpath);
+// How long the header is once the libraries in `paths` are loaded from there, and how long it can be.
+uint64_t encore_header_size(const Bytes &data, const std::map<std::string, std::string> &paths);
+uint64_t encore_header_room(const Bytes &data);
 bool encore_is_encrypted(const Bytes &data);
 ImportTable encore_parse_imports(const Bytes &data);         // throws std::runtime_error when there are no chained fixups
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
-Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
+// These three take the image over: give it with std::move, a large app has programs of 200 MB.
+Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
                            bool widget, RewriteReport &report);
 // Whether the image has a strong import iOS 16 lacks, so it genuinely has to be rewritten. Reads only the import tables, which
 // are never in the encrypted range, so it answers for an image that is still encrypted. Binaries the rewriter cannot touch
@@ -61,11 +67,11 @@ Bytes encore_rewrite_macho(const Bytes &original, const RewriteSettings &setting
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports);
 // Point the image's loads of the libraries in `paths` (install name -> path to load instead) there. The order of the libraries, and
 // so every import, stays the same. Adds what it moved to `moved`. Throws std::runtime_error when the header has no room.
-Bytes encore_move_libraries(const Bytes &original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved);
+Bytes encore_move_libraries(Bytes original, const std::map<std::string, std::string> &paths, std::set<std::string> &moved);
 // Where this system has a library it does not have at the path apps name, or that path itself.
 std::string encore_present_path(const std::string &path, ExportSource &exports);
 // The image with those paths in its load commands. `changed`: it names such a library.
-Bytes encore_present_libraries(const Bytes &original, ExportSource &exports, bool &changed);
+Bytes encore_present_libraries(Bytes original, ExportSource &exports, bool &changed);
 // Whether the image cannot start without one of these libraries.
 bool encore_requires(const Bytes &original, const std::map<std::string, std::string> &paths);
 // Exported names and re-exported libraries of a Mach-O file (the compat library).
