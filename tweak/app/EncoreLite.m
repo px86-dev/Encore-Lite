@@ -18,6 +18,7 @@
 
 static NSString *const kOffFile = @"/private/var/tmp/encore-installer.off";
 static NSString *const kDecryptDayOn = @"/private/var/tmp/encore-decryptday.on";
+static NSString *const kChoices = @"/private/var/tmp/encore-choices";       // read by applyChoices in patcher/main.mm
 
 // ---- jailbreak root ---------------------------------------------------------
 // The daemon logs and state sit under the jailbreak root: '' on rootful, /var/jb on rootless, and on RootHide a folder with a new
@@ -60,16 +61,31 @@ static NSArray<NSDictionary *> *adaptedApps(void) {
     NSMutableArray *rows = [NSMutableArray array];
     NSString *apps = [stateDir() stringByAppendingPathComponent:@"apps"];
     NSDictionary *failures = [NSDictionary dictionaryWithContentsOfFile:[stateDir() stringByAppendingPathComponent:@"failures.plist"]] ?: @{};
-    for (NSString *id_ in [[NSFileManager.defaultManager contentsOfDirectoryAtPath:apps error:nil] sortedArrayUsingSelector:@selector(compare:)]) {
+    NSArray *left = [NSArray arrayWithContentsOfFile:[stateDir() stringByAppendingPathComponent:@"skip.plist"]] ?: @[];
+    NSMutableSet *all = [NSMutableSet setWithArray:[NSFileManager.defaultManager contentsOfDirectoryAtPath:apps error:nil] ?: @[]];
+    NSDictionary *names = [NSDictionary dictionaryWithContentsOfFile:[stateDir() stringByAppendingPathComponent:@"names.plist"]] ?: @{};   // of installed apps
+    NSMutableSet *others = [NSMutableSet setWithArray:left];
+    [others addObjectsFromArray:failures.allKeys];
+    for (NSString *id_ in others) if (names[id_]) [all addObject:id_];
+    for (NSString *id_ in all) {
         NSDictionary *rec = [NSDictionary dictionaryWithContentsOfFile:[[apps stringByAppendingPathComponent:id_] stringByAppendingPathComponent:@"record.plist"]];
         NSDictionary *info = rec[@"path"] ? [NSDictionary dictionaryWithContentsOfFile:[rec[@"path"] stringByAppendingPathComponent:@"Info.plist"]] : nil;
-        NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"]
+        NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: names[id_]
             ?: [rec[@"path"] lastPathComponent].stringByDeletingPathExtension ?: id_;
         NSString *status = rec ? @"Adapted" : @"Pending";
         if (failures[id_]) status = @"Failed";
-        [rows addObject:@{ @"name": name, @"status": status, @"id": id_ }];
+        if ([left containsObject:id_]) status = @"Not adapted";
+        if (!access([kChoices stringByAppendingPathComponent:id_].fileSystemRepresentation, F_OK)) status = @"Working…";
+        [rows addObject:@{ @"name": name, @"status": status, @"id": id_, @"reason": failures[id_][@"reason"] ?: @"" }];
     }
+    [rows sortUsingComparator:^(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
     return rows;
+}
+
+// Asks encore-patch, which runs as root and is started by the new file, to leave an app alone or to adapt it.
+static BOOL choose(NSString *identifier, NSString *choice) {
+    mkdir(kChoices.fileSystemRepresentation, 0777);
+    return [choice writeToFile:[kChoices stringByAppendingPathComponent:identifier] atomically:NO encoding:NSUTF8StringEncoding error:nil];
 }
 
 // ---- zip writer (store + deflate via libz) ----------------------------------
@@ -281,7 +297,7 @@ static NSData *collectLogsZip(void) {
 @end
 
 // ---- view controller --------------------------------------------------------
-@interface EncoreVC : UIViewController <UITableViewDataSource>
+@interface EncoreVC : UIViewController <UITableViewDataSource, UITableViewDelegate>
 - (void)startDecryptDownload:(NSString *)appStoreID name:(NSString *)name;
 @end
 @implementation EncoreVC {
@@ -381,7 +397,7 @@ static NSData *collectLogsZip(void) {
     [self.view addSubview:exportBtn];
 
     UILabel *listHeader = [UILabel new];
-    listHeader.text = @"Adapted apps";
+    listHeader.text = @"Apps (tap one for options)";
     listHeader.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     listHeader.textColor = UIColor.secondaryLabelColor;
     listHeader.translatesAutoresizingMaskIntoConstraints = NO;
@@ -389,6 +405,7 @@ static NSData *collectLogsZip(void) {
 
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
     _table.dataSource = self;
+    _table.delegate = self;
     _table.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_table];
 
@@ -444,7 +461,13 @@ static NSData *collectLogsZip(void) {
 }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self refresh]; }
 - (void)refresh {
-    _rows = adaptedApps(); [_table reloadData];
+    NSArray *rows = adaptedApps();
+    if (![rows isEqual:_rows]) { _rows = rows; [_table reloadData]; }
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refresh) object:nil];
+    for (NSDictionary *row in rows) if ([row[@"status"] isEqual:@"Working…"] || [row[@"status"] isEqual:@"Pending"]) {
+        [self performSelector:@selector(refresh) withObject:nil afterDelay:1];
+        break;
+    }
     _toggle.on = spoofingOn(); [self updateToggleText];
     _ddToggle.on = decryptDayOn(); [self updateDDText];
 }
@@ -495,8 +518,35 @@ static NSData *collectLogsZip(void) {
     cell.detailTextLabel.text = row[@"status"];
     cell.detailTextLabel.textColor = [row[@"status"] isEqual:@"Failed"] ? UIColor.systemRedColor
         : [row[@"status"] isEqual:@"Adapted"] ? UIColor.systemGreenColor : UIColor.secondaryLabelColor;
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
     return cell;
+}
+- (NSIndexPath *)tableView:(UITableView *)t willSelectRowAtIndexPath:(NSIndexPath *)ip { return _rows.count ? ip : nil; }
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *row = _rows[ip.row];
+    NSString *status = row[@"status"];
+    if ([status isEqual:@"Working…"]) return;
+    BOOL left = [status isEqual:@"Not adapted"], failed = [status isEqual:@"Failed"];
+    NSString *message = left ? @"Encore Lite leaves this app as the App Store delivers it, also when it is updated."
+        : @"Does this app work on iOS 16 without Encore Lite? Then it can be left alone. It gets its App Store files back, and updates are not adapted either.";
+    if (failed && [row[@"reason"] length]) message = [NSString stringWithFormat:@"It could not be adapted: %@.\n\n%@", row[@"reason"], message];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:row[@"name"] message:message preferredStyle:UIAlertControllerStyleActionSheet];
+    void (^add)(NSString *, NSString *) = ^(NSString *title, NSString *choice) {
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            choose(row[@"id"], choice);
+            [self refresh];
+        }]];
+    };
+    if (left) add(@"Adapt This App", @"adapt");
+    else {
+        if (failed) add(@"Try Again", @"adapt");
+        add(@"Don’t Adapt This App", @"leave");
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UITableViewCell *cell = [t cellForRowAtIndexPath:ip];
+    sheet.popoverPresentationController.sourceView = cell ?: t;
+    sheet.popoverPresentationController.sourceRect = (cell ?: t).bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 @end
 

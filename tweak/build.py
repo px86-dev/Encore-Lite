@@ -28,7 +28,7 @@ import dsc  # noqa: E402
 import rewrite_app  # noqa: E402
 from apple_platform import target_platform  # noqa: E402
 
-PATCHER = [HERE / 'patcher' / n for n in ('metallib.cpp', 'rewrite.cpp', 'exports.cpp', 'main.mm')]
+PATCHER = [HERE / 'patcher' / n for n in ('metallib.cpp', 'fixups.cpp', 'rewrite.cpp', 'exports.cpp', 'main.mm')]
 FLAGS = ['-O2', '-Wall', '-Werror', '-Wno-missing-field-initializers', '-framework', 'Foundation']
 SUPPORT = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip() + '/System/iOSSupport/'
 UIKIT = ('-iframework', SUPPORT + 'System/Library/Frameworks', '-isystem', SUPPORT + 'usr/include', '-framework', 'UIKit')
@@ -164,7 +164,7 @@ def components(jailbreak, patcher, installer, launch, store, data):
     jobs = 'Library/LaunchDaemons/%s.plist'
     files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'], KeepAlive=True), 0o644)
     files[jobs % 'dev.encore.patch'] = (job(
-        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application'], StartInterval=1800,
+        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', system + '/private/var/tmp/encore-choices'], StartInterval=1800,
         ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log',
         EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)

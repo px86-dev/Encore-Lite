@@ -1,9 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -56,14 +58,18 @@ bool encore_has_rpath(const Bytes &data, const std::string &rpath);
 uint64_t encore_header_size(const Bytes &data, const std::map<std::string, std::string> &paths);
 uint64_t encore_header_room(const Bytes &data);
 bool encore_is_encrypted(const Bytes &data);
-ImportTable encore_parse_imports(const Bytes &data);         // throws std::runtime_error when there are no chained fixups
+// Throws std::runtime_error when there are no fixups. Entries of a program with classic fixups can only be read (format 0).
+ImportTable encore_parse_imports(const Bytes &data);
+// fixups.cpp: programs that describe their imports with LC_DYLD_INFO opcodes, and the same program with chained fixups.
+bool encore_has_classic_fixups(const Bytes &data);
+void encore_classic_imports(const Bytes &data, const std::function<void(const std::string &name, int ordinal, bool weak)> &body);
+Bytes encore_chain_fixups(Bytes original);
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
 // These three take the image over: give it with std::move, a large app has programs of 200 MB.
 Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,
                            bool widget, RewriteReport &report);
 // Whether the image has a strong import iOS 16 lacks, so it genuinely has to be rewritten. Reads only the import tables, which
-// are never in the encrypted range, so it answers for an image that is still encrypted. Binaries the rewriter cannot touch
-// (no chained fixups) answer false: it would copy them unchanged anyway.
+// are never in the encrypted range, so it answers for an image that is still encrypted. One without imports answers false.
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &settings, const Findings &found, ExportSource &exports);
 // Point the image's loads of the libraries in `paths` (install name -> path to load instead) there. The order of the libraries, and
 // so every import, stays the same. Adds what it moved to `moved`. Throws std::runtime_error when the header has no room.

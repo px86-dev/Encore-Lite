@@ -85,6 +85,9 @@ static NSString *const kMarkers = @"encore27/show-jailbreak";              // ne
 static NSString *const kWork = @"/private/var/tmp";
 static NSString *const kApps = @"/var/containers/Bundle/Application";
 static NSString *const kLaunchState = @"/private/var/tmp/encore-launch.plist";    // read by EncoreLaunch in SpringBoard: launch/Waiting.h
+// A file for each app whose switch was used in the control app (tweak/app/EncoreLite.m), with "leave" or "adapt" in it. launchd
+// starts this program when one appears.
+static NSString *const kChoices = @"/private/var/tmp/encore-choices";
 
 [[noreturn]] static void fail(NSString *format, ...) {
     va_list args; va_start(args, format);
@@ -431,7 +434,10 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
             return image;
         };
         try {
-            Bytes out = prepare(); prepared = true; signing = signingFor(out);
+            Bytes out = prepare(); prepared = true;
+            if (encore_has_classic_fixups(out) && !encore_is_executable(out) && !encore_needs_rewrite(out, settings, found, exports))
+                throw std::runtime_error("an older format, and nothing is missing");
+            signing = signingFor(out);
             out = encore_rewrite_macho(std::move(out), settings, found, exports, widget, report);
             if (embedded) out = moveEmbedded(std::move(out), rel, *embedded);
             if (verbose) say(@"  %@: %d redirected, %d weak, %d stand-ins", rel, report.redirected, report.weakened, report.standIns);
@@ -439,10 +445,9 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
         } catch (const std::runtime_error &e) {
             if (verbose) say(@"  %@: left as it is (%s)", rel, e.what());
             Bytes original = prepared ? prepare() : readFile(path);
-            // A binary the rewriter never changes (no chained fixups: an Objective-C or prebuilt SDK framework) keeps its
-            // original file. Encrypted is fine there: it was not re-signed, so iOS still decrypts it at runtime as the App
-            // Store delivered it. Only a chained-fixup binary we must edit but cannot read (still encrypted) is fatal, and an
-            // extension is skipped rather than blocking the whole app.
+            // A binary that needs nothing from us (an Objective-C or prebuilt SDK framework) keeps its original file. Encrypted
+            // is fine there: it was not re-signed, so iOS still decrypts it at runtime as the App Store delivered it. Only one
+            // we must edit but cannot read (still encrypted) is fatal, and an extension is skipped rather than blocking the whole app.
             if (encore_is_encrypted(original) && [rel rangeOfString:@".appex/"].location == NSNotFound
                     && (encore_needs_rewrite(original, settings, found, exports) || (embedded && encore_requires(original, embeddedPaths(rel)))))
                 fail(@"%@ is still encrypted", rel);
@@ -911,14 +916,16 @@ static NSString *buildOf(const App &a) { return [NSString stringWithFormat:@"%@ 
 // Tells EncoreLaunch which apps not to hold back, although they are as the App Store delivered them: those the user restored, and
 // those that failed `tries` times, with the reason. Paths, because an update of an app has another one and is new again.
 static void publish(const std::vector<App> &apps, NSArray *skipped, NSDictionary *failures, int tries) {
-    NSMutableArray *left = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary];
+    NSMutableArray *left = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
     for (auto &a : apps) {
+        names[a.identifier] = a.name;
         NSDictionary *failure = failures[a.identifier];
         if ([skipped containsObject:a.identifier]) [left addObject:a.path];
         else if ([failure[@"build"] isEqual:buildOf(a)] && [failure[@"tries"] intValue] >= tries) { [left addObject:a.path]; failed[a.path] = text(failure[@"reason"]); }
     }
     [@{@"left": left, @"failed": failed} writeToFile:kLaunchState atomically:YES];
     chmod(kLaunchState.fileSystemRepresentation, 0644);
+    [names writeToFile:statePath(@"names.plist") atomically:YES];       // of what is installed, for the list in the control app
 }
 
 // Versions before 0.3.2 left libraries alone that needed no rewriting, and 0.3.2 universal ones. Such an app goes back to its App Store files, to be patched anew.
@@ -959,6 +966,36 @@ static int one(NSString *identifier, NSString *what, NSString *reason) {
 // Changes when an app arrives, is updated or goes.
 static struct timespec appsChanged() { struct stat st; return stat(kApps.fileSystemRepresentation, &st) ? timespec{} : st.st_mtimespec; }
 
+static void setSkipped(NSString *identifier, bool skipped) {
+    NSString *path = statePath(@"skip.plist");
+    NSMutableArray *list = [NSMutableArray arrayWithContentsOfFile:path] ?: [NSMutableArray array];
+    [list removeObject:identifier]; if (skipped) [list addObject:identifier];
+    makeFolder(kState); [list writeToFile:path atomically:YES];
+    publish(installedApps(), list, [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
+}
+
+// What the user chose in the control app: to leave an app as the App Store delivers it, or to adapt it after all.
+static bool applyChoices(NSMutableDictionary *failures) {
+    bool any = false;
+    for (NSString *identifier in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil]) @autoreleasepool {
+        NSString *file = [kChoices stringByAppendingPathComponent:identifier];
+        NSString *choice = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
+        try {
+            App a = findApp(identifier);
+            if ([choice isEqual:@"leave"]) {
+                if (conditionOf(a) == Patched) restoreApp(identifier);
+                setSkipped(identifier, true);
+                say(@"%@: left alone from now on", a.name);
+            } else if ([choice isEqual:@"adapt"]) { setSkipped(identifier, false); say(@"%@: to be adapted", a.name); }
+            [failures removeObjectForKey:identifier];
+            [failures writeToFile:statePath(@"failures.plist") atomically:YES];
+            any = true;
+        } catch (const std::exception &e) { say(@"%@: %s", identifier, e.what()); }
+        remove(file);
+    }
+    return any;
+}
+
 // Patches what the App Store installed or updated since the last run. An app that fails is tried again on later runs
 // (the phone may have been locked), three times for each version.
 // Says whether another pass is needed: launchd does not report apps that arrive meanwhile.
@@ -969,18 +1006,22 @@ static bool automaticPass() {
     const struct timespec before = appsChanged();
     int patched = 0; auto apps = installedApps();
     refreshEmbedded(apps);
+    NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")] ?: [NSMutableDictionary dictionary];
+    applyChoices(failures);
     NSArray *skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")];
     for (auto &a : apps) if (![skipped containsObject:a.identifier]) @autoreleasepool {
         try { undoHalfSigned(a); } catch (const std::exception &e) { say(@"%@: %s", a.name, e.what()); }
     }
-    NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")] ?: [NSMutableDictionary dictionary];
     std::unique_ptr<RewriteSettings> settings; NSString *adapter = nil;
     publish(apps, skipped, failures, 3);
     // New apps first: those patched by an older version work already.
     std::vector<std::pair<App, bool>> todo;
     auto stopped = [&](const App &a) { return [failures[a.identifier][@"reason"] isEqual:kStopped]; };       // last: it may happen again
     for (bool update : {false, true}) for (bool late : {false, true}) for (auto &a : apps) if (stopped(a) == late && (a.major >= 17 || (a.decrypted && !update)) && a.major < 26 && ![skipped containsObject:a.identifier]) todo.push_back({a, update});
+    bool chosen = false;
     for (auto &[a, update] : todo) @autoreleasepool {
+        if (applyChoices(failures)) { chosen = true; skipped = [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")]; }     // not only after all the others
+        if ([skipped containsObject:a.identifier]) continue;
         NSDictionary *record = nil;
         if (conditionOf(a) != (update ? Patched : Store)) continue;
         if (update) {
@@ -1002,7 +1043,7 @@ static bool automaticPass() {
         [failures writeToFile:statePath(@"failures.plist") atomically:YES];
     }
     const struct timespec now = appsChanged();
-    const bool again = patched || now.tv_sec != before.tv_sec || now.tv_nsec != before.tv_nsec;
+    const bool again = patched || chosen || [NSFileManager.defaultManager contentsOfDirectoryAtPath:kChoices error:nil].count || now.tv_sec != before.tv_sec || now.tv_nsec != before.tv_nsec;
     if (!again) publish(apps, skipped, failures, 1);        // what failed waits for half an hour
     // Forget the files of apps that are gone.
     NSMutableSet *present = [NSMutableSet set]; for (auto &a : apps) [present addObject:a.identifier];
@@ -1011,6 +1052,7 @@ static bool automaticPass() {
     return again;
 }
 static int automatic() {
+    mkdir(kChoices.fileSystemRepresentation, 0777); chmod(kChoices.fileSystemRepresentation, 0777);     // launchd watches it, the control app writes there
     // At once, so that nobody opens an app before the first pass looks at it: after an installation of the package there is no list.
     publish(installedApps(), [NSArray arrayWithContentsOfFile:statePath(@"skip.plist")], [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
     while (automaticPass()) {}
@@ -1024,14 +1066,6 @@ static int restoreAll() {
         try { restoreApp(identifier); } catch (const std::exception &e) { say(@"%@: %s", identifier, e.what()); failed = 1; }
     }
     return failed;
-}
-
-static void setSkipped(NSString *identifier, bool skipped) {
-    NSString *path = statePath(@"skip.plist");
-    NSMutableArray *list = [NSMutableArray arrayWithContentsOfFile:path] ?: [NSMutableArray array];
-    [list removeObject:identifier]; if (skipped) [list addObject:identifier];
-    makeFolder(kState); [list writeToFile:path atomically:YES];
-    publish(installedApps(), list, [NSDictionary dictionaryWithContentsOfFile:statePath(@"failures.plist")], 3);
 }
 
 static int lockState() {                    // one run at a time
@@ -1066,6 +1100,10 @@ int main(int argc, char **argv) {
                 MetallibResult r = encore_retarget_metallib(readFile(args[2]));
                 say(@"%d converted, %d left", r.converted, r.failed); for (auto &w : r.reasons) say(@"  %s", w.c_str());
                 if (!r.data.empty()) writeFile(args[3], r.data.data(), r.data.size(), nullptr);
+                return 0;
+            }
+            if ([command isEqual:@"chain"] && argc == 4) {      // tweak/tests/classic_fixups.py
+                Bytes b = encore_chain_fixups(readFile(args[2])); writeFile(args[3], b.data(), b.size(), nullptr);
                 return 0;
             }
             if ([command isEqual:@"rewrite"] && argc >= 6) {

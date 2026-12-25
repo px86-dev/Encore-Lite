@@ -104,7 +104,7 @@ std::string mangledModule(const std::string &name) {
 
 // Import ordinals only ever called through a stub, and those used at all (scripts/rewrite_app.py explains the scan).
 void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used) {
-    struct Section { uint64_t addr = 0, size = 0; uint32_t offset = 0; bool found = false; } got, stubs, text;
+    struct Section { uint64_t addr = 0, size = 0; uint32_t offset = 0; bool found = false; } got, lazy, stubs, text;
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd != LC_SEGMENT) return;
         for (uint32_t i = 0, n = load<uint32_t>(d, at + 64); i < n; i++) {
@@ -113,14 +113,18 @@ void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used)
             memcpy(sect, d.data() + s, 16); memcpy(seg, d.data() + s + 16, 16);
             Section found{load<uint64_t>(d, s + 32), load<uint64_t>(d, s + 40), load<uint32_t>(d, s + 48), true};
             if (!strcmp(sect, "__got")) got = found;
+            else if (!strcmp(sect, "__la_symbol_ptr")) lazy = found;        // where older linkers put the pointers of functions
             else if (!strcmp(sect, "__stubs")) stubs = found;
             else if (!strcmp(sect, "__text") && !strcmp(seg, "__TEXT")) text = found;
         }
     });
     if (!got.found || !stubs.found || !text.found) return;
-    const int64_t slots = (int64_t)(got.size / 8);
+    if (lazy.found) {                                        // both tables, as one with a gap
+        if (lazy.addr < got.addr) std::swap(lazy, got);
+    }
+    const int64_t slots = (int64_t)((lazy.found ? lazy.addr + lazy.size - got.addr : got.size) / 8);
     auto inside = [&](uint64_t offset, uint64_t size) { if (offset > d.size() || size > d.size() - offset) fail("section outside the file"); };
-    inside(got.offset, (uint64_t)slots * 8); inside(stubs.offset, stubs.size / 12 * 12); inside(text.offset, text.size / 4 * 4);
+    inside(got.offset, got.size); inside(lazy.offset, lazy.size); inside(stubs.offset, stubs.size / 12 * 12); inside(text.offset, text.size / 4 * 4);
     auto word = [&](uint64_t offset) { uint32_t v; memcpy(&v, d.data() + offset, 4); return v; };
     auto slotOf = [&](uint32_t adrp, uint32_t ldr, int64_t pc) {
         int64_t imm = (int64_t)(((adrp >> 5) & 0x7ffff) << 2 | ((adrp >> 29) & 3)) << 12;
@@ -146,7 +150,9 @@ void stubUse(const Bytes &d, std::set<uint32_t> &only, std::set<uint32_t> &used)
     }
     auto note = [&](int64_t slot, bool isCalled) {
         if (slot < 0 || slot >= slots) return;
-        uint64_t raw = load<uint64_t>(d, got.offset + (uint64_t)slot * 8);
+        const uint64_t byte = (uint64_t)slot * 8;
+        if (byte + 8 > got.size && !(lazy.found && got.addr + byte >= lazy.addr)) return;
+        uint64_t raw = load<uint64_t>(d, byte + 8 <= got.size ? got.offset + byte : lazy.offset + (got.addr + byte - lazy.addr));
         if (!(raw >> 63)) return;
         uint32_t ordinal = raw & 0xffffff;
         used.insert(ordinal);
@@ -215,6 +221,14 @@ ImportTable encore_parse_imports(const Bytes &d) {
         if (isLoad(cmd)) t.libraries.push_back(cstring(d, at + load<uint32_t>(d, at + 8)));
         else if (cmd == LC_CHAINED) fixups = load<uint32_t>(d, at + 8);
     });
+    if (!fixups && encore_has_classic_fixups(d)) {
+        encore_classic_imports(d, [&](const std::string &name, int ordinal, bool weak) {
+            Import e{name, "", 0, 0, (uint32_t)ordinal, 0, weak};
+            if (ordinal >= 1 && (size_t)ordinal <= t.libraries.size()) e.library = t.libraries[(size_t)ordinal - 1];
+            t.entries.push_back(std::move(e));
+        });
+        return t;
+    }
     if (!fixups) fail("no LC_DYLD_CHAINED_FIXUPS");
     uint64_t imports = fixups + load<uint32_t>(d, fixups + 8), symbols = fixups + load<uint32_t>(d, fixups + 12);
     uint32_t count = load<uint32_t>(d, fixups + 16), format = load<uint32_t>(d, fixups + 20);
@@ -254,9 +268,10 @@ void encore_read_library(const Bytes &d, std::unordered_set<std::string> &export
 
 Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findings &found, ExportSource &sys, bool widget,
                            RewriteReport &report) {
+    if (encore_is_encrypted(original)) { encore_parse_imports(original); fail("still encrypted"); }
+    if (encore_has_classic_fixups(original)) original = encore_chain_fixups(std::move(original));
     ImportTable info = encore_parse_imports(original);
     const std::vector<std::string> libs = info.libraries;
-    if (encore_is_encrypted(original)) fail("still encrypted");
     Bytes data = std::move(original);
     const uint32_t ncmds = load<uint32_t>(data, 16), sizeofcmds = load<uint32_t>(data, 20);
 
@@ -528,7 +543,7 @@ bool encore_requires(const Bytes &d, const std::map<std::string, std::string> &p
 
 bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const Findings &found, ExportSource &sys) {
     ImportTable info;
-    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }   // classic binds: untouched
+    try { info = encore_parse_imports(original); } catch (const std::runtime_error &) { return false; }
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };

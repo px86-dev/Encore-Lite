@@ -40,6 +40,7 @@ extern const char encoreMissingThunks[] __asm__("_encoreMissingThunks");
 
 static const char *gNames[kThunkCount];
 static const char *gImages[kThunkCount];
+static uintptr_t gResults[kThunkCount];
 extern const char encoreEmptyTupleMetadata[] __asm__("_$sytN");
 extern const char encoreEmptyArrayStorage[] __asm__("__swiftEmptyArrayStorage");
 extern const char encoreEmptySetSingleton[] __asm__("__swiftEmptySetSingleton");
@@ -490,9 +491,9 @@ uintptr_t encoreMissingCalled(unsigned index) {
     static int logging = -1;
     if (index >= kThunkCount) return 0;
     const char *name = gNames[index];
-    uintptr_t result = fallbackResult(name);
-    if (gSeen[index]) return result;
-    gSeen[index] = 1;
+    if (gSeen[index]) return gResults[index];
+    const uintptr_t result = gResults[index] = fallbackResult(name);
+    __atomic_store_n(&gSeen[index], 1, __ATOMIC_RELEASE);
     if (logging < 0) logging = access("/private/var/tmp/encore-log-missing", F_OK) == 0;
     if (!logging) return result;
     int fd = open("/private/var/tmp/encore-missing-calls.txt", O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -503,7 +504,7 @@ uintptr_t encoreMissingCalled(unsigned index) {
 }
 
 typedef struct {
-    const struct section_64 *got, *stubs;
+    const struct section_64 *got, *lazy, *stubs;
     const struct segment_command_64 *linkedit;
     const struct linkedit_data_command *fixups;
     unsigned compatOrdinal;
@@ -519,6 +520,7 @@ static void scanCommands(const struct mach_header_64 *mh, ImageInfo *info) {
             const struct section_64 *sect = (const void *)(seg + 1);
             for (uint32_t s = 0; s < seg->nsects; s++)
                 if (!strcmp(sect[s].sectname, "__got")) info->got = &sect[s];
+                else if (!strcmp(sect[s].sectname, "__la_symbol_ptr")) info->lazy = &sect[s];
                 else if (!strcmp(sect[s].sectname, "__stubs")) info->stubs = &sect[s];
         } else if (lc->cmd == LC_DYLD_CHAINED_FIXUPS) {
             info->fixups = (const void *)lc;
@@ -566,6 +568,9 @@ static uint64_t stubSlot(uint64_t stubAddr, const uint32_t *code) {
     return ((stubAddr & ~0xfffULL) + imm) + ((ldr >> 10) & 0xfff) * 8;
 }
 
+static void fillTable(const struct mach_header_64 *mh, intptr_t slide, const ImageInfo *info, const struct section_64 *table,
+                      const struct dyld_chained_fixups_header *fh, const char *path, bool all);
+
 static void fillMissingFunctions(const struct mach_header *header, intptr_t slide) {
     if (header->magic != MH_MAGIC_64) return;
     const struct mach_header_64 *mh = (const void *)header;
@@ -576,7 +581,6 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
     const char *base = (const char *)(info.linkedit->vmaddr + slide - info.linkedit->fileoff);
     const struct dyld_chained_fixups_header *fh = (const void *)(base + info.fixups->dataoff);
     if (!chainedImportSize(fh)) return;
-    const char *symbols = (const char *)fh + fh->symbols_offset;
 
     // Diagnostic: with /private/var/tmp/encore-log-missing-all present, every weak function
     // import that is called through a stub and still NULL gets a thunk (so the first call of
@@ -594,25 +598,33 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
 
     Dl_info dl;
     if (!dladdr(header, &dl) || !dl.dli_fname) return;
+    fillTable(mh, slide, &info, info.got, fh, dl.dli_fname, all);
+    // Older linkers have a second table, for functions (tweak/patcher/fixups.cpp).
+    if (info.lazy) fillTable(mh, slide, &info, info.lazy, fh, dl.dli_fname, all);
+}
+
+static void fillTable(const struct mach_header_64 *mh, intptr_t slide, const ImageInfo *info, const struct section_64 *table,
+                      const struct dyld_chained_fixups_header *fh, const char *path, bool all) {
+    const char *symbols = (const char *)fh + fh->symbols_offset;
     unsigned long selfixSize = 0;
     bool relinked = getsectiondata(mh, "__DATA_DIRTY", "__encore_selfix", &selfixSize) != NULL;
-    uint64_t count = info.got->size / 8;
+    uint64_t count = table->size / 8;
     uint64_t *original = calloc(count, 8);
     if (!original) return;
-    int fd = open(dl.dli_fname, O_RDONLY);
-    bool ok = fd >= 0 && pread(fd, original, count * 8, info.got->offset) == (ssize_t)(count * 8);
+    int fd = open(path, O_RDONLY);
+    bool ok = fd >= 0 && pread(fd, original, count * 8, table->offset) == (ssize_t)(count * 8);
     if (fd >= 0) close(fd);
     if (ok) {
-        const char *image = strrchr(dl.dli_fname, '/');
-        image = image ? image + 1 : dl.dli_fname;
-        uint64_t *got = (uint64_t *)(info.got->addr + slide);
-        bool *called = all && info.stubs ? calloc(count, 1) : NULL;
+        const char *image = strrchr(path, '/');
+        image = image ? image + 1 : path;
+        uint64_t *got = (uint64_t *)(table->addr + slide);
+        bool *called = all && info->stubs ? calloc(count, 1) : NULL;
         if (called) {
-            const uint32_t *code = (const uint32_t *)(info.stubs->addr + slide);
-            for (uint64_t off = 0; off + 12 <= info.stubs->size; off += 12) {
-                uint64_t slot = stubSlot(info.stubs->addr + off, code + off / 4);
-                if (slot >= info.got->addr && slot < info.got->addr + info.got->size)
-                    called[(slot - info.got->addr) / 8] = true;
+            const uint32_t *code = (const uint32_t *)(info->stubs->addr + slide);
+            for (uint64_t off = 0; off + 12 <= info->stubs->size; off += 12) {
+                uint64_t slot = stubSlot(info->stubs->addr + off, code + off / 4);
+                if (slot >= table->addr && slot < table->addr + table->size)
+                    called[(slot - table->addr) / 8] = true;
             }
         }
         for (uint64_t i = 0; i < count; i++) {
@@ -628,7 +640,7 @@ static void fillMissingFunctions(const struct mach_header *header, intptr_t slid
             if (!strcmp(symbols + imp.name_offset, LEGACY_SECTION SECTION_CREATE)) continue;
 #endif
             bool diag = called && called[i] && strncmp(symbols + imp.name_offset, "_OBJC_", 6);
-            if (!diag && (imp.lib_ordinal != info.compatOrdinal || !eligible(symbols + imp.name_offset, relinked))) continue;
+            if (!diag && (imp.lib_ordinal != info->compatOrdinal || !eligible(symbols + imp.name_offset, relinked))) continue;
             if (diag && strlen(symbols + imp.name_offset) > 3 && !strncmp(symbols + imp.name_offset, "_$s", 3)) {
                 const char *n = symbols + imp.name_offset; size_t l = strlen(n);
                 const char *t = n + l - 2;
