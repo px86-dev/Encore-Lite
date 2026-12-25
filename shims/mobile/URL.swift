@@ -40,6 +40,9 @@ extension URL {
 // iOS 16 has these, and they end the app for a URL without the part that is asked for (Kiwi.com: a link without a host).
 // Newer systems answer nil, or "" for the path. forced.txt gives apps these instead. CoreFoundation answers like iOS 16's own where
 // that answers: the path of a relative URL stays relative, and a host in Punycode stays that.
+//
+// In iOS 16.0 the five that return an optional share one piece of code, which crash reports call `host` whichever of them it was: ChatGPT's
+// Google sign-in ended in "host" when it asked a URL for its user (issue 5). iOS 16.7 has the same code with a nil for what is missing.
 extension URL {
     @_silgen_name("$s10Foundation3URLV4host14percentEncodedSSSgSb_tF")
     public func encoreHost(percentEncoded: Bool) -> String? {
@@ -51,4 +54,21 @@ extension URL {
         guard let path = CFURLCopyPath(self as CFURL) as String? else { return "" }
         return percentEncoded ? path : path.removingPercentEncoding ?? path
     }
+}
+
+// What Foundation itself asks: the part as it is written, or without its percent escapes.
+@_silgen_name("_CFURLCopyUserName") private func copyUser(_ url: CFURL, _ decoded: Bool) -> Unmanaged<CFString>?
+@_silgen_name("_CFURLCopyPassword") private func copyPassword(_ url: CFURL, _ decoded: Bool) -> Unmanaged<CFString>?
+@_silgen_name("_CFURLCopyQueryString") private func copyQuery(_ url: CFURL, _ decoded: Bool) -> Unmanaged<CFString>?
+@_silgen_name("_CFURLCopyFragment") private func copyFragment(_ url: CFURL, _ decoded: Bool) -> Unmanaged<CFString>?
+
+extension URL {
+    @_silgen_name("$s10Foundation3URLV4user14percentEncodedSSSgSb_tF")
+    public func encoreUser(percentEncoded: Bool) -> String? { copyUser(self as CFURL, !percentEncoded)?.takeRetainedValue() as String? }
+    @_silgen_name("$s10Foundation3URLV8password14percentEncodedSSSgSb_tF")
+    public func encorePassword(percentEncoded: Bool) -> String? { copyPassword(self as CFURL, !percentEncoded)?.takeRetainedValue() as String? }
+    @_silgen_name("$s10Foundation3URLV5query14percentEncodedSSSgSb_tF")
+    public func encoreQuery(percentEncoded: Bool) -> String? { copyQuery(self as CFURL, !percentEncoded)?.takeRetainedValue() as String? }
+    @_silgen_name("$s10Foundation3URLV8fragment14percentEncodedSSSgSb_tF")
+    public func encoreFragment(percentEncoded: Bool) -> String? { copyFragment(self as CFURL, !percentEncoded)?.takeRetainedValue() as String? }
 }

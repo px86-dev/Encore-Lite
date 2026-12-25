@@ -33,6 +33,7 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'scroll': 'mobile/ScrollUpdates.swift', 'animation': 'mobile/AnimationCompletion.swift', 'scene': 'mobile/SceneChanges.swift', 'traits': 'mobile/TraitChanges.swift',
            'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
            'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
+           'url-parts': 'mobile/URLParts.swift', 'system-url-parts': 'mobile/URLParts.swift',
            'plots': 'mobile/Plots.swift', 'shortcuts': 'intents/Shortcuts.swift'}
 
 
@@ -76,6 +77,8 @@ def build(work, name, sdk, symbols, link):
         cc += ['-I', work]
     if name == 'weak-controls':
         cc += ['-D', 'WEAK_CONTROLS']
+    if name == 'system-url-parts':
+        cc += ['-D', 'SYSTEM_PARTS']
     if name in ('update-link', 'hosting-layout'):
         sp.run(['clang', '-target', 'arm64-apple-ios18.0-macabi', '-isysroot', sdk,
                 '-F', support / 'System/Library/Frameworks', '-I', support / 'usr/include',
@@ -110,6 +113,11 @@ def build(work, name, sdk, symbols, link):
         if not any('8LinePlotV' in s for s in selected) or not any('8AreaPlotV' in s for s in selected):
             raise ValueError('Expected both plots')
         cc += ['-Xlinker', '-weak_framework', '-Xlinker', 'Charts']
+    if name == 'url-parts':
+        # iOS 16 has these; forced.txt gives apps ours. The other client asks the system the same (iOS 16.7, or it ends).
+        selected |= imports & set((ROOT / 'shims/mobile/forced.txt').read_text().split())
+        if len([s for s in selected if '10Foundation3URLV' in s and '14percentEncoded' in s]) != 6:
+            raise ValueError('Expected the six parts of a URL')
     if name == 'finance':
         prefix = '_$s10FinanceKit0A5StoreC'
         selected = {prefix + s for s in ('Ma', '8DataTypeOMa', '8DataTypeO09financialD0yA2EmFWC',

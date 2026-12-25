@@ -562,6 +562,13 @@ Found for 0.4.11:
   `MIInstallerErrorDomain` 81, "is already installed" (ChatGPT, issue 5). A program of the extension that was started by itself leaves such a
   folder behind. `EncoreInstaller` lets the install go on when no app has the identifier.
 
+Found for 0.4.12:
+
+- On iOS 16.0 (no longer on 16.7) `user`, `password`, `query` and `fragment(percentEncoded:)` of a URL end the app like `host` does when the URL has no such part
+  (ChatGPT's Google sign-in, issue 5). All five jump into one piece of code, so a crash report says `URL.host(percentEncoded:)` for each of
+  them; the register with the CoreFoundation function (`x21`) says which it was. `forced.txt` has all six now, and
+  `scripts/test_swift_clients.py --client url-parts --client system-url-parts` compares them with the answers of iOS 16.7.
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and plots of a function do not exist.
