@@ -529,6 +529,13 @@ Found for 0.4.7:
   `EncoreLaunch`, which explains it if the app is gone within ten seconds.
 - 17 initializers and class methods that iOS 17 and 18 added to UIKit classes of iOS 16 (`NewerInitializers.m`; Stitch Fiddle, issue 20).
 
+Found for 0.4.9:
+
+- HealthKit ends an app that makes a type with a name it does not know: the 19 kinds of data that iOS 17 and 18 added (VirPulse: Time in
+  Daylight and Physical Effort, issue 17). `HealthTypes.m` has stand-ins for them. There is no such data on iOS 16, and an app must not see or
+  change other data in its place: queries for a stand-in match nothing, it is left out of the question for access, and samples of it are not
+  saved. `scripts/test_health_types.sh` checks that on the phone.
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
 photo picker is always a sheet, map features cannot be selected, and there are no function plots.
