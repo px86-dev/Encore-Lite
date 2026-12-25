@@ -31,6 +31,7 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'observed': 'mobile/ObservedUpdates.swift',
            'visibility': 'mobile/ScrollVisibility.swift',
            'scroll': 'mobile/ScrollUpdates.swift', 'animation': 'mobile/AnimationCompletion.swift', 'scene': 'mobile/SceneChanges.swift', 'traits': 'mobile/TraitChanges.swift',
+           'older-section': 'mobile/OlderSection.swift',
            'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
            'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
            'url-parts': 'mobile/URLParts.swift', 'system-url-parts': 'mobile/URLParts.swift',
@@ -45,8 +46,10 @@ def build(work, name, sdk, symbols, link):
     obj, tbd, binary = [work / (name + ext) for ext in ('.o', '.tbd', '')]
     cc = ['swiftc', '-sdk', sdk, '-target', 'arm64-apple-ios18.0-macabi', '-target-cpu', 'apple-a11',
           '-no-stdlib-rpath']
+    if name == 'older-section':
+        cc[cc.index('arm64-apple-ios18.0-macabi')] = 'arm64-apple-ios16.3-macabi'
     if name in ('control-widget', 'hosting-layout', 'update-link', 'controls', 'weak-controls', 'intent-widget', 'lazy-lifetime', 'anchors', 'observed', 'visibility', 'scroll', 'animation', 'scene', 'traits', 'section',
-                'encore-section', 'weak-configuration', 'plots'):
+                'encore-section', 'older-section', 'weak-configuration', 'plots'):
         support = sdk / 'System/iOSSupport'
         cc += ['-F', support / 'System/Library/Frameworks', '-I', support / 'usr/include']
     if name == 'weak-configuration':
@@ -193,6 +196,12 @@ def build(work, name, sdk, symbols, link):
                 raise ValueError('Missing SDK binding for ' + api)
     if name == 'split-arrays':
         selected.remove(BRIDGE)
+        cc += ['-Xlinker', '-no_data_const']
+    if name == 'older-section':
+        # Section itself stays SwiftUI's; only the version query is ours.
+        selected = {s for s in imports if '_stdlib_is' in s and 'VariantVersion' in s or 'isVariantOSVersion' in s}
+        if not selected or not any('7SectionV6create10isExpanded' in s for s in imports):
+            raise ValueError('Expected a version check and the newer initializer')
         cc += ['-Xlinker', '-no_data_const']
     if name in ('section', 'encore-section'):
         # Use the existing variant-version adapter for Catalyst's SDK

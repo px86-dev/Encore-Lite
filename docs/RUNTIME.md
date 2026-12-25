@@ -567,7 +567,14 @@ Found for 0.4.12:
 - On iOS 16.0 (no longer on 16.7) `user`, `password`, `query` and `fragment(percentEncoded:)` of a URL end the app like `host` does when the URL has no such part
   (ChatGPT's Google sign-in, issue 5). All five jump into one piece of code, so a crash report says `URL.host(percentEncoded:)` for each of
   them; the register with the CoreFoundation function (`x21`) says which it was. `forced.txt` has all six now, and
-  `scripts/test_swift_clients.py --client url-parts --client system-url-parts` compares them with the answers of iOS 16.7.
+  `scripts/test_swift_clients.py --client url-parts --client system-url-parts` compares them with the answers of iOS 16.7. Kiwi.com asked for
+  the user of a link too (issue 6).
+- `Section` keeps the three fields of iOS 16 in a program built for an iOS before 17. SwiftUI's inlined initializers ask for the version there
+  and write three fields; with the layout of iOS 17 under them the sizes they compare differ by 17 bytes, the optional binding, and the app stops
+  at a `brk` in its own code or hangs (Instagram's settings, issue 6). `WeakAvailability.c` goes by the `minos` of each program. The test phone
+  cannot show it with an app: one built for 16.3 is only adapted on 16.0 to 16.2 (`tests/mobile/OlderSection.swift`).
+- Kiwi.com without tweak injection ends in `swift_getAssociatedTypeWitness`, called by SwiftUI: the `Value` of its key `switchToTab` is a type
+  with a parameter pack (issue 6, with Choicy). `/private/var/tmp/encore-no-hooks` gives the same 84 frames.
 
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
