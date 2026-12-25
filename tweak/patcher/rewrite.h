@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "bytes.h"
 
 // What iOS 16's libraries export. Paths are install names.
 struct ExportSource {
@@ -47,8 +48,6 @@ struct RewriteSettings {
 };
 
 struct RewriteReport { int redirected = 0, weakened = 0, standIns = 0; bool addedLibrary = false; };
-
-using Bytes = std::vector<uint8_t>;
 
 std::string encore_library_leaf(const std::string &path);
 bool encore_is_macho(const Bytes &data);

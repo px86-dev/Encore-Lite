@@ -117,6 +117,7 @@ static Bytes readFile(NSString *path) {
     const uint8_t *p = (const uint8_t *)d.bytes;
     return Bytes(p, p + d.length);
 }
+static MetallibResult retarget(NSString *path) { Bytes b = readFile(path); return encore_retarget_metallib({b.begin(), b.end()}); }
 static bool looksLikeMacho(NSString *path) {
     uint32_t magic = 0; int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
     if (fd < 0) return false;
@@ -384,7 +385,8 @@ static int probe(NSString *app) {
             const char *key = e.name.c_str() + (e.name[0] == '_');
             if (e.name == "dyld_stub_binder") continue;
             if (!l.handle) { line(e.weak ? "unresolved" : "unavailable", leaf, e.name); continue; }
-            if (dlsym(l.handle, key)) continue;
+            // dlsym also looks in what the library links. dyld does not when it binds: libc++ of iOS 16 links libc++abi but passes on less of it.
+            if (dlsym(l.handle, key) && (unlisted || exports->has(lib, e.name))) continue;
             if (!e.weak && l.overlay && dlsym(l.overlay, key)) { line("overlay", leaf, e.name); if (!unlisted) continue; }
             line("unresolved", leaf, e.name);
         }
@@ -458,9 +460,9 @@ static std::vector<Change> rewriteApp(NSString *app, const RewriteSettings &sett
         if (isEmbedded(rel)) continue;          // ours: embed() puts them there
         NSString *path = [app stringByAppendingPathComponent:rel];
         if ([rel.pathExtension isEqual:@"metallib"]) {
-            MetallibResult r = encore_retarget_metallib(readFile(path));
+            MetallibResult r = retarget(path);
             if (verbose && (r.converted || r.failed)) say(@"  %@: %d shaders converted%@", rel, r.converted, r.failed ? [NSString stringWithFormat:@", %d left", r.failed] : @"");
-            if (!r.data.empty()) changed(rel, std::move(r.data), {});
+            if (!r.data.empty()) changed(rel, Bytes(r.data.begin(), r.data.end()), {});
             continue;
         }
         if (!looksLikeMacho(path)) continue;
@@ -1400,7 +1402,7 @@ int main(int argc, char **argv) {
             if ([command isEqual:@"one"] && argc == 5) return one(args[2], args[3], args[4]);          // for auto, which has the lock
             if ([command isEqual:@"auto"] && argc == 2) { stayAlive(); int l = lockState(), r = automatic(); close(l); return r; }
             if ([command isEqual:@"metallib"] && argc == 4) {
-                MetallibResult r = encore_retarget_metallib(readFile(args[2]));
+                MetallibResult r = retarget(args[2]);
                 say(@"%d converted, %d left", r.converted, r.failed); for (auto &w : r.reasons) say(@"  %s", w.c_str());
                 if (!r.data.empty()) writeFile(args[3], r.data.data(), r.data.size(), nullptr);
                 return 0;

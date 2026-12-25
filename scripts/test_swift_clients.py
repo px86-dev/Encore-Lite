@@ -32,7 +32,8 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'visibility': 'mobile/ScrollVisibility.swift',
            'scroll': 'mobile/ScrollUpdates.swift', 'animation': 'mobile/AnimationCompletion.swift', 'scene': 'mobile/SceneChanges.swift', 'traits': 'mobile/TraitChanges.swift',
            'section': 'mobile/ExpandedSection.swift', 'encore-section': 'mobile/ExpandedSection.swift',
-           'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift'}
+           'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
+           'plots': 'mobile/Plots.swift', 'shortcuts': 'intents/Shortcuts.swift'}
 
 
 def lines(*cmd):
@@ -44,7 +45,7 @@ def build(work, name, sdk, symbols, link):
     cc = ['swiftc', '-sdk', sdk, '-target', 'arm64-apple-ios18.0-macabi', '-target-cpu', 'apple-a11',
           '-no-stdlib-rpath']
     if name in ('control-widget', 'hosting-layout', 'update-link', 'controls', 'weak-controls', 'intent-widget', 'lazy-lifetime', 'anchors', 'observed', 'visibility', 'scroll', 'animation', 'scene', 'traits', 'section',
-                'encore-section', 'weak-configuration'):
+                'encore-section', 'weak-configuration', 'plots'):
         support = sdk / 'System/iOSSupport'
         cc += ['-F', support / 'System/Library/Frameworks', '-I', support / 'usr/include']
     if name == 'weak-configuration':
@@ -101,6 +102,14 @@ def build(work, name, sdk, symbols, link):
         selected = {'_OBJC_CLASS_$_UIUpdateLink', '_OBJC_CLASS_$_UIUpdateActionPhase'}
         if not selected <= imports:
             raise ValueError('Missing UIUpdateLink references')
+    if name == 'plots':
+        # Whatever of Charts iOS 16 does not have.
+        own = set(lines('nm', '-gjU', ROOT / 'build/mobile' / LIB))
+        system = set(re.findall(r'[\w$]+', (args.sdk / 'Charts.tbd').read_text()))
+        selected |= {s for s in imports if '6Charts' in s and s in own and s not in system}
+        if not any('8LinePlotV' in s for s in selected) or not any('8AreaPlotV' in s for s in selected):
+            raise ValueError('Expected both plots')
+        cc += ['-Xlinker', '-weak_framework', '-Xlinker', 'Charts']
     if name == 'finance':
         prefix = '_$s10FinanceKit0A5StoreC'
         selected = {prefix + s for s in ('Ma', '8DataTypeOMa', '8DataTypeO09financialD0yA2EmFWC',

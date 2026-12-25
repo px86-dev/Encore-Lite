@@ -253,6 +253,7 @@ def compile_objects(work, modern=False):
         sw('EncorePasskeys', ['frameworks/Passkeys.swift'], 'Passkeys.o', 'AuthenticationServices', extra=checks_off + noauto + overlay_off)
         sw('EncoreProxies', ['frameworks/Proxies.swift'], 'Proxies.o', 'Network', extra=checks_off + noauto)
         c('frameworks/Smaller.c', cdesk, False)
+        c('frameworks/CxxExceptions.c', cdesk, False)
         c('runtime/SmallEntries.s', clang + desk, False)
         c('runtime/TaskEntries.c', cdesk, False)
         sw('EncoreAsyncNext', ['runtime/AsyncNext.swift'], 'AsyncNext.o', None, desk, extra=checks_off)
@@ -308,7 +309,8 @@ def compile_objects(work, modern=False):
     sw('EncoreAuthSeam', ['frameworks/AuthenticationServices.swift'], 'AuthenticationServices.o', 'AuthenticationServices',
        extra=('-import-objc-header', str(SRC / 'frameworks/AuthenticationServices.h')))
     if not modern:
-        for source, abi, flags in (('Charts', 'Charts', cat), ('ChartsScroll', 'Charts', cat), ('CameraCapture', '_AVKit_SwiftUI', cat), ('ExportStates', 'AVFoundation', cat),
+        for source, abi, flags in (('Charts', 'Charts', cat), ('ChartsScroll', 'Charts', cat), ('ChartsPlots', 'Charts', cat), ('AppShortcuts', 'AppIntents', cat),
+                                   ('CameraCapture', '_AVKit_SwiftUI', cat), ('ExportStates', 'AVFoundation', cat),
                                    ('PhotosPicker', 'PhotosUI', cat), ('FoundationText', 'Foundation', desk), ('FoundationMore', 'Foundation', desk), ('Recurrence', 'Foundation', desk)):
             sw('Encore' + source, ['frameworks/%s.swift' % source], source + '.o', abi, flags, extra=checks_off + noauto)
         sw('EncorePhotosPickerStyle', ['frameworks/PhotosPickerStyle.swift'], 'PhotosPickerStyle.o', '_PhotosUI_SwiftUI',

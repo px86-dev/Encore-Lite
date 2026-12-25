@@ -547,6 +547,21 @@ Found for 0.4.10:
   thread. It now saves on the main thread for changes made there, on the queue for a model actor, and else when the app saves or lets go of it.
 - An install the system refuses never reaches `encore-patch`. Export Logs has the installer's errors now (`logs/failed-installs.log`).
 
+Found for 0.4.11:
+
+- `dlsym` on a library also looks in what the library links, dyld does not when it binds. libc++ of iOS 16 links libc++abi but passes on less of
+  it than newer ones: T3 Code asks libc++ for `__cxa_decrement_exception_refcount` and did not start (issue 24). `probe` goes by the export
+  table now, and the three such functions are in `frameworks/CxxExceptions.c`.
+- `AppShortcutParameterPresentation` and what belongs to it (iOS 17) are values an app builds at launch for its shortcuts. RevenueCat ended there
+  (issue 24). iOS 16 shows the shortcut without the presentation.
+- `LinePlot` and `AreaPlot` over a collection (iOS 18) become one mark per element (`frameworks/ChartsPlots.swift`).
+- TikTok has a program of 1 GB, and rewriting it took 2 GB of memory where iOS allows 1.2 (issue 24). Large blocks are mapped files without a
+  name now (`tweak/patcher/bytes.h`): 18 MB on the phone. TikTok's build for iOS 15 needs no patch; Apple sends the one for iOS 18 to phones
+  that could run it when App Store compatibility is on.
+- installd takes a data folder with the identifier of an extension for an app of that name, and refuses the app the extension belongs to:
+  `MIInstallerErrorDomain` 81, "is already installed" (ChatGPT, issue 5). A program of the extension that was started by itself leaves such a
+  folder behind. `EncoreInstaller` lets the install go on when no app has the identifier.
+
 What is missing or different: `Section(isExpanded:)` is always open, SwiftData has no iCloud sync or history,
 `SubscriptionStoreView(groupID:)` shows only plans the app has asked for or the person has bought, zoom transitions and the glass of iOS 26 do nothing, text renderers draw plain text, the
-photo picker is always a sheet, map features cannot be selected, and there are no function plots.
+photo picker is always a sheet, map features cannot be selected, and plots of a function do not exist.
