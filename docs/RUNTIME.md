@@ -500,6 +500,10 @@ Found for 0.4.5:
 - `URL.path(percentEncoded:)` and, before iOS 16.7, `host(percentEncoded:)` end the app for a URL without that part (`URL.swift`, `forced.txt`).
 - `CNContact: Identifiable` (Beeper), `SHManagedSession` and `BNNSGraph` (Shazam) are stand-ins. The last always fails, as documented for a
   model that cannot be compiled; Shazam recognizes songs without it.
+- `next(isolation:)` of `AsyncThrowingStream` and throwing task groups threw its error the ordinary way, but its type is generic: the caller
+  reads the error from a place of its own, and ended when a sequence failed (Kiwi.com; `tests/mobile/AsyncErrors.swift`).
+- Rendering attributes of a TextKit 2 text view that changed were not drawn (`RenderingAttributes.m`; Gemini's answers fade in that way, issue 12).
+- An app whose `Section` has the newer layout got iOS 16's initializers for six other ways to make one, which write a field less (issue 14).
 - An app that freezes where it asks for Apple Pay (`canMakePaymentsUsingNetworks:`) waits for iOS's `passd`. In issue 6 that process was
   stuck itself, the same one for 90 minutes. Restarting the phone helps; nothing here is involved.
 

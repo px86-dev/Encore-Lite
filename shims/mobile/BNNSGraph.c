@@ -32,3 +32,11 @@ ZERO(BNNSGraphCompileOptionsDestroy) ZERO(BNNSGraphCompileOptionsSetTargetSingle
 ZERO(BNNSGraphCompileOptionsSetOptimizationPreference) ZERO(BNNSGraphCompileOptionsSetMessageLogCallback)
 ZERO(BNNSGraphCompileOptionsSetMessageLogMask) ZERO(BNNSGraphCompileOptionsSetOutputPath) ZERO(BNNSGraphCompileOptionsSetOutputFD)
 ZERO(BNNSGraphContextDestroy) ZERO(BNNSGraphContextDestroy_v2) ZERO(BNNSGraphContextEnableNanAndInfChecks)
+
+// AppleMediaServicesKitSupport, a private framework of iOS 18 that AppleMediaServicesKit in some of Apple's apps calls. -1 leads it to its error path,
+// where 0 would mean success with nothing behind it (issue 15).
+#define REFUSES(name) EXPORT int name(void) { return -1; }
+REFUSES(_18DC780584EB482DBB696D701E18AE90) REFUSES(_18E4AC15347E450B8D7DCCC229DFFEF9) REFUSES(_237323730AC848879BC4820CC36F19E0)
+REFUSES(_3A2EAE12463744809A5C888A3E69E257) REFUSES(_3A67DF6D4CAD4BF1A229BCC21BCFD746) REFUSES(_3B62BAF26E0C4346885CCC43B04D8E9E)
+REFUSES(_40F7B8D58A944AA4A3FA81EB27BAF4EE) REFUSES(_50E0E3D19CB34739A6BAAD2D737C52D9) REFUSES(_8AECCFC504A048FFAF227EC45186426F)
+REFUSES(_B1D483405EBC425BA8B9E5EC33B618A8)
