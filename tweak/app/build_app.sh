@@ -10,7 +10,7 @@ rm -rf "$APP"; mkdir -p "$APP"
 
 clang -target arm64-apple-ios16.0-macabi -isysroot "$SDK" -mcpu=apple-a9 -fobjc-arc -O2 -Wall \
   -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -isystem "$SDK/System/iOSSupport/usr/include" \
-  -framework UIKit -framework Foundation -framework CoreGraphics -framework WebKit -lz \
+  -framework UIKit -framework Foundation -framework CoreGraphics -framework UserNotifications -framework WebKit -lz \
   "$HERE/EncoreLite.m" "$HERE/DecryptDay.m" "$HERE/Install.m" -o "$APP/EncoreLite"
 python3 -I -c "import sys; from pathlib import Path; sys.path.insert(0,'scripts'); from apple_platform import target_platform; target_platform(Path('$APP/EncoreLite'), device=True)"
 

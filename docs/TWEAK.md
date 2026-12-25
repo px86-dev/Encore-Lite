@@ -32,9 +32,11 @@ encore-patch patch <bundle id>     adapt one app now
 encore-patch restore <bundle id>   put the App Store files back and leave the app alone
 ```
 
-The control app does the same: tap an app in its list and choose "Don't Adapt This App", for one that works on iOS 16 although it asks for a
-newer version. It leaves a file with the choice in `/private/var/tmp/encore-choices`, launchd starts `encore-patch auto`, and that restores the
-app and never adapts it again, not after an update either, until the choice is taken back.
+The control app does the same: tap an app in its list to patch it, to update its patch, to put its App Store files back, or to have it left
+alone ("Don't Patch This App", for one that works on iOS 16 although it asks for a newer version). It leaves a file named after the app in
+`/private/var/tmp/encore-choices`, with `adapt`, `leave`, `discard` or `libraries` in it (or `clean`, `clear-logs`), and launchd starts
+`encore-patch auto`. That says what there is in `status.plist`, what it is doing in `working.plist` and how a request ended in `result.plist`,
+all in its state folder. While `.manual` is in the folder of requests, patched apps are only updated when that is asked for.
 
 The log is `/var/log/encore-patch.log`; originals are in `/var/lib/encore-lite` (rootless: `/var/jb/var/log/encore-patch.log` and
 `/var/root/Library/encore-lite`). Removing the package restores every app it
