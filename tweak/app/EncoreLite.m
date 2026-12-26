@@ -362,12 +362,17 @@ static NSURL *exportLogs(void) {
 }
 @end
 
-// The helper writes `@evt event=... level=... msg="..." key=value`.
+// The helper writes `[HH:MM:SS] @evt event=... level=... msg="..." key=value`.
 static NSString *readable(NSString *line) {
-    if (![line hasPrefix:@"@evt "]) return [@"    " stringByAppendingString:line];
+    NSString *stamp = @"";
+    if ([line hasPrefix:@"["] && [line rangeOfString:@"] @evt "].location == 9) {
+        stamp = [line substringToIndex:11]; line = [line substringFromIndex:11];
+    }
+    NSString *indent = [stamp stringByAppendingString:@"    "];
+    if (![line hasPrefix:@"@evt "]) return [indent stringByAppendingString:line];
     NSRange message = [line rangeOfString:@" msg=\""];
-    if (message.location == NSNotFound) return [@"    " stringByAppendingString:[line substringFromIndex:5]];
-    NSString *rest = [line substringFromIndex:NSMaxRange(message)]; NSMutableString *out = [NSMutableString stringWithString:@"    "];
+    if (message.location == NSNotFound) return [indent stringByAppendingString:[line substringFromIndex:5]];
+    NSString *rest = [line substringFromIndex:NSMaxRange(message)]; NSMutableString *out = [NSMutableString stringWithString:indent];
     NSUInteger i = 0;
     for (; i < rest.length && [rest characterAtIndex:i] != '"'; i++) {
         if ([rest characterAtIndex:i] == '\\' && i + 1 < rest.length) i++;
