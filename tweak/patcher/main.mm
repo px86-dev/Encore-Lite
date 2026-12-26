@@ -543,30 +543,6 @@ enum Condition { Store, Patched, Foreign, Unreadable };
 static NSString *recordFolder(NSString *identifier) { return [[kState stringByAppendingPathComponent:@"apps"] stringByAppendingPathComponent:identifier]; }
 static NSDictionary *recordOf(NSString *identifier) { return [NSDictionary dictionaryWithContentsOfFile:[recordFolder(identifier) stringByAppendingPathComponent:@"record.plist"]]; }
 
-// The iOS its program was built for, nil if that cannot be read. The App Store thins apps for the iOS that the phone reports and puts
-// that into Info.plist: Tikop runs on iOS 15, but what an "iOS 18.7" gets says 18.0 there.
-static NSString *builtFor(NSString *program) {
-    int fd = open(program.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return nil;
-    uint32_t header[8] = {0}; Bytes d;
-    bool ok = pread(fd, header, 32, 0) == 32 && header[0] == 0xFEEDFACF && header[5] < (16 << 20);
-    if (ok) { d.resize(header[5]); ok = pread(fd, d.data(), d.size(), 32) == (ssize_t)d.size(); }
-    close(fd);
-    if (!ok) return nil;
-    for (size_t at = 0, i = 0; i < header[4] && at + 16 <= d.size(); i++) {
-        uint32_t c[4]; memcpy(c, d.data() + at, 16);
-        if (c[1] < 8 || c[1] > d.size() - at) return nil;
-        const uint32_t v = c[0] == 0x32 ? c[3] : c[0] == 0x25 ? c[2] : 0;       // LC_BUILD_VERSION, LC_VERSION_MIN_IPHONEOS
-        if (v) return [NSString stringWithFormat:@"%u.%u%@", v >> 16, v >> 8 & 255, v & 255 ? [NSString stringWithFormat:@".%u", v & 255] : @""];
-        at += c[1];
-    }
-    return nil;
-}
-static bool newerThanThis(NSString *version) {
-    const NSOperatingSystemVersion v = NSProcessInfo.processInfo.operatingSystemVersion;
-    NSString *own = [NSString stringWithFormat:@"%ld.%ld.%ld", (long)v.majorVersion, (long)v.minorVersion, (long)v.patchVersion];
-    return [version compare:own options:NSNumericSearch] == NSOrderedDescending;
-}
 // A file for each app that waits, created by the control app before it installs the app. It has the path of the copy that is being
 // replaced, if there is one: that copy does not wait. launch/Waiting.h reads it too.
 static NSString *waitingMark(NSString *identifier) { return [@"/private/var/tmp/encore-decrypted" stringByAppendingPathComponent:identifier]; }
@@ -575,7 +551,7 @@ static bool marked(NSString *identifier, NSString *path) {
     return replaced && ![replaced.stringByStandardizingPath isEqual:path.stringByStandardizingPath];
 }
 
-static Condition conditionOf(const App &a);
+static Condition conditionOf(const App &a, uint32_t *built = nullptr);
 static std::vector<App> installedApps() {
     std::vector<App> out; NSFileManager *fm = NSFileManager.defaultManager;
     for (NSString *uuid in [fm contentsOfDirectoryAtPath:kApps error:nil]) {
@@ -588,12 +564,11 @@ static std::vector<App> installedApps() {
             NSDictionary *record = a.identifier.length ? recordOf(a.identifier) : nil;
             a.waits = a.identifier.length && marked(a.identifier, path);
             a.decrypted = a.waits || ([record[@"decrypted"] boolValue] && [path isEqual:record[@"path"]] && [a.version isEqual:record[@"version"]]);
-            // Info.plist may ask for more than the program does (builtFor): such an app runs here as it is. One that was patched
-            // although it does is still looked after.
-            if (a.identifier.length && a.executable.length && a.major >= 17 && a.major < 26 && conditionOf(a) != Patched) {
-                NSString *built = builtFor([path stringByAppendingPathComponent:a.executable]);
-                if (built && !newerThanThis(built)) a.major = built.intValue;
-            }
+            // Info.plist may ask for more than the program does: the App Store thins apps for the iOS that the phone reports and puts
+            // that there. Such an app runs here as it is. One that was patched although it does is still looked after.
+            uint32_t built = 0;
+            if (a.identifier.length && a.executable.length && a.major >= 17 && a.major < 26 && conditionOf(a, &built) != Patched && built
+                && [NSProcessInfo.processInfo isOperatingSystemAtLeastVersion:{built >> 16, built >> 8 & 255, built & 255}]) a.major = built >> 16;
             if (a.identifier.length && a.executable.length && !a.decrypted && a.major >= 17 && a.major < 26 && conditionOf(a) == Foreign) a.decrypted = a.outside = true;
             if (!a.name.length) a.name = n.stringByDeletingPathExtension;
             if (a.identifier.length && a.executable.length && ![a.identifier hasPrefix:@"com.apple."]) out.push_back(a);
@@ -603,7 +578,8 @@ static std::vector<App> installedApps() {
     return out;
 }
 // Reads the load commands only: this runs for every newer app each time something is installed.
-static Condition conditionOf(const App &a) {
+// `built`: the iOS the program was built for, as 0x00MMmmpp, if it says.
+static Condition conditionOf(const App &a, uint32_t *built) {
     int fd = open([a.path stringByAppendingPathComponent:a.executable].fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
     if (fd < 0) return Unreadable;
     uint32_t header[8] = {0}; Bytes d;
@@ -611,11 +587,12 @@ static Condition conditionOf(const App &a) {
     if (ok) { d.resize(header[5]); ok = pread(fd, d.data(), d.size(), 32) == (ssize_t)d.size(); }
     close(fd);
     if (!ok) return Unreadable;
-    bool patched = false;
+    bool patched = false, encrypted = false;
     for (size_t at = 0, i = 0; i < header[4] && at + 24 <= d.size(); i++) {
         uint32_t c[6]; memcpy(c, d.data() + at, 24);
         if (c[1] < 8 || at + c[1] > d.size()) return Unreadable;
-        if (c[0] == 0x2c && c[4]) return Store;             // LC_ENCRYPTION_INFO_64, cryptid
+        if (c[0] == 0x2c && c[4]) encrypted = true;         // LC_ENCRYPTION_INFO_64, cryptid
+        if (built && (c[0] == 0x32 || c[0] == 0x25)) *built = c[0] == 0x32 ? c[3] : c[2];    // LC_BUILD_VERSION, LC_VERSION_MIN_IPHONEOS
         if (c[0] == 0xc && c[2] < c[1]) {
             const char *name = (const char *)d.data() + at + c[2]; std::string library(name, strnlen(name, c[1] - c[2]));
             patched |= !library.compare(0, 15, "/usr/lib/Encore") || library.find("/encore-lite/EncoreApps16.dylib") != std::string::npos
@@ -623,7 +600,7 @@ static Condition conditionOf(const App &a) {
         }
         at += c[1];
     }
-    if (a.waits || (a.outside && !patched)) return Store;
+    if (encrypted || a.waits || (a.outside && !patched)) return Store;
     return patched || a.decrypted ? Patched : Foreign;                     // Foreign: decrypted by something else, or on another library
 }
 static App findApp(NSString *identifier) {
