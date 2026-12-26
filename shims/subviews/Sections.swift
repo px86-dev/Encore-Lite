@@ -60,7 +60,12 @@ extension ModifiedContent: EncoreExpandable where Content: View, Modifier: ViewM
 }
 
 @MainActor private func subviews(of view: some View) -> [Subview] {
-    subviews(parts(view, ContainerValues()))
+    // A section's content has already been resolved. Wrapping it in a
+    // single AnyView loses both the individual row IDs and their values.
+    if let rows = view as? SubviewsCollection { return Array(rows) }
+    if let rows = view as? SubviewsCollectionSlice { return Array(rows) }
+    if let row = view as? Subview { return [row] }
+    return subviews(parts(view, ContainerValues()))
 }
 
 @MainActor private func subviews(_ parts: [Part]) -> [Subview] {

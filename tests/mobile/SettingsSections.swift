@@ -2,7 +2,65 @@
 // resolves the native section collection in a real SwiftUI update.
 import SwiftUI
 
+private struct RowKey: ContainerValueKey { static let defaultValue = 0 }
+private extension ContainerValues {
+    var rowNumber: Int {
+        get { self[RowKey.self] }
+        set { self[RowKey.self] = newValue }
+    }
+}
+
 @main struct SettingsSections {
+    // A settings container may filter rows using their container values.
+    // A second traversal must see the original rows, not one unmarked view.
+    @MainActor static func checkNestedRows(grouped: Bool) {
+        #if ENCORE_MOBILE
+        let base = SwiftUI.Section {
+            Color.red.frame(height: 13).modifier(_ContainerValueWritingModifier(keyPath: \.rowNumber, value: 1))
+            Color.blue.frame(height: 17).modifier(_ContainerValueWritingModifier(keyPath: \.rowNumber, value: 2))
+        }.modifier(_ContainerValueWritingModifier(keyPath: \.rowNumber, value: 7))
+        #else
+        let base = SwiftUI.Section {
+            Color.red.frame(height: 13).containerValue(\.rowNumber, 1)
+            Color.blue.frame(height: 17).containerValue(\.rowNumber, 2)
+        }.containerValue(\.rowNumber, 7)
+        #endif
+        var seen = Set<Int>()
+        func visible(_ row: Subview) -> AnyView {
+            let number = row.containerValues.rowNumber
+            seen.insert(number)
+            return number > 0 ? AnyView(row) : AnyView(EmptyView())
+        }
+        func stack(_ sections: SectionCollection) -> some View {
+            VStack(spacing: 0) {
+                ForEach(sections) { section in
+                    if section.containerValues.rowNumber == 7 {
+                        if grouped {
+                            #if ENCORE_MOBILE
+                            Group(encoreSubviews: section.content) { rows in ForEach(rows, content: visible) }
+                            #else
+                            Group(subviews: section.content) { rows in ForEach(rows, content: visible) }
+                            #endif
+                        } else {
+                            ForEach(subviews: section.content, content: visible)
+                        }
+                    }
+                }
+            }.frame(width: 40)
+        }
+        #if ENCORE_MOBILE
+        let settings = GroupSectionsOfContent(base: base, transform: stack)
+        #else
+        let settings = Group(sections: base, transform: stack)
+        #endif
+        let image = ImageRenderer(content: settings).cgImage
+        guard image?.height == 30, seen == [1, 2] else {
+            print("Missing nested rows", grouped ? "Group" : "ForEach", seen, image?.height ?? 0)
+            exit(1)
+        }
+        print("Nested rows passed", grouped ? "Group" : "ForEach")
+    }
+
     @MainActor static func check<V: View>(_ view: V, _ expected: [[Int]]) {
         var observed = [[Int]]()
         func record(_ sections: SectionCollection) {
@@ -66,6 +124,8 @@ import SwiftUI
         #endif
         let image = ImageRenderer(content: settings).cgImage
         guard image?.height == 46, image?.width == 40 else { print("Missing settings rows"); exit(1) }
+        checkNestedRows(grouped: false)
+        checkNestedRows(grouped: true)
         print("Settings sections passed")
     }
 }

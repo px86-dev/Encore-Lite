@@ -49,6 +49,9 @@ ones, so such apps cannot run on this phone.
 - `Group(sections:)` and `ForEach(sections:)` keep explicit sections separate, including headers, footers and
   intervening ungrouped rows. The bridge reads Encore's own Section directly and uses Swift reflection for native
   sections. Opaque views with unrecognized fields stay intact. Section IDs are positional.
+  A nested `ForEach(subviews: section.content)` reuses the resolved rows and their IDs. For a nested
+  `Group(subviews:)`, each row publishes its container values again as a SwiftUI trait. Otherwise a filter
+  on those values sees the default for every row and can hide the entire section.
   `python3 scripts/test_settings.py` compares a settings fixture with native SwiftUI on an Apple silicon Mac running
   macOS 15 or later and tests the mobile registrar with simulated graph callbacks. It does not run a third-party app.
 - An invalidated view with a property wrapper (`@Environment`, `@Bindable`, ...) is a `DynamicBody`. iOS 16 runs its body only

@@ -17,7 +17,8 @@ public struct Subview: View, Identifiable {
         self.content = content
     }
 
-    public var body: some View { content }
+    // A second Group(subviews:) reads the trait from the rendered row.
+    public var body: some View { content._trait(ElementTraits.self, containerValues) }
 }
 
 public struct SubviewsCollection: View, RandomAccessCollection {
