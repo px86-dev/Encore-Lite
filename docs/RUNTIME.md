@@ -52,6 +52,10 @@ ones, so such apps cannot run on this phone.
   A nested `ForEach(subviews: section.content)` reuses the resolved rows and their IDs. For a nested
   `Group(subviews:)`, each row publishes its container values again as a SwiftUI trait. Otherwise a filter
   on those values sees the default for every row and can hide the entire section.
+  A form style can pass `configuration.content` to `ForEach(sections:)` and rebuild each section with
+  `Group(subviews: section.content)`. On iOS 16 that proxy represents the whole form. If the nested group
+  returns a Section, Encore passes the original proxy through to SwiftUI so nested sections remain visible.
+  This skips the group's custom styling and any filtering inside its transform for that specific pattern.
   `python3 scripts/test_settings.py` compares a settings fixture with native SwiftUI on an Apple silicon Mac running
   macOS 15 or later and tests the mobile registrar with simulated graph callbacks. It does not run a third-party app.
 - An invalidated view with a property wrapper (`@Environment`, `@Bindable`, ...) is a `DynamicBody`. iOS 16 runs its body only

@@ -10,7 +10,44 @@ private extension ContainerValues {
     }
 }
 
+// Each source section fits the style's two-row limit. A flattened form
+// exceeds it and loses all of its rows.
+private struct SettingsFormStyle: FormStyle {
+    @ViewBuilder private func visibleRows(_ rows: SubviewsCollection) -> some View {
+        if rows.count <= 2 { ForEach(rows) { $0 } }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            ForEach(sections: configuration.content) { section in
+                #if ENCORE_MOBILE
+                Group(encoreSubviews: section.content) { rows in
+                    Section { visibleRows(rows) }
+                }
+                #else
+                Group(subviews: section.content) { rows in
+                    SwiftUI.Section { visibleRows(rows) }
+                }
+                #endif
+            }
+        }
+    }
+}
+
 @main struct SettingsSections {
+    @MainActor static func checkFormStyle() {
+        let form = Form {
+            SwiftUI.Section {
+                Color.red.frame(height: 13)
+                Color.blue.frame(height: 17)
+            }
+            SwiftUI.Section { Color.green.frame(height: 19) }
+        }.formStyle(SettingsFormStyle()).frame(width: 40)
+        let image = ImageRenderer(content: form).cgImage
+        guard image?.height == 49 else { print("Missing form rows", image?.height ?? 0); exit(1) }
+        print("Settings form passed")
+    }
+
     // A settings container may filter rows using their container values.
     // A second traversal must see the original rows, not one unmarked view.
     @MainActor static func checkNestedRows(grouped: Bool) {
@@ -124,6 +161,7 @@ private extension ContainerValues {
         #endif
         let image = ImageRenderer(content: settings).cgImage
         guard image?.height == 46, image?.width == 40 else { print("Missing settings rows"); exit(1) }
+        checkFormStyle()
         checkNestedRows(grouped: false)
         checkNestedRows(grouped: true)
         print("Settings sections passed")

@@ -97,6 +97,9 @@ private typealias Fields = (header: any View, rows: any View, footer: any View)
 private protocol SectionSource {
     @MainActor var sectionFields: Fields? { get }
 }
+
+func isSectionResult(_ type: Any.Type) -> Bool { type is any SectionSource.Type }
+
 extension Section: SectionSource where Parent: View, Content: View, Footer: View {
     fileprivate var sectionFields: Fields? {
         (header, isExpanded?.wrappedValue == false ? EmptyView() as any View : content, footer)
@@ -181,7 +184,16 @@ extension ForEach {
     public init<V: View>(sections view: V, content: @escaping (SectionConfiguration) -> Content)
         where Data == ForEachSectionCollection<Content>, ID == SectionConfiguration.ID, Content: View {
         self = MainActor.assumeIsolated {
-            let all = sections(parts(view, ContainerValues()))
+            let all: [SectionConfiguration]
+            if let form = view as? FormStyleConfiguration.Content {
+                // Form style content is opaque until SwiftUI resolves its list.
+                // Keep the proxy alongside the single provisional section.
+                let rows = SubviewsCollection(form: form)
+                all = [SectionConfiguration(id: .init(index: 0), header: SubviewsCollection([]), content: rows,
+                                            footer: SubviewsCollection([]), containerValues: ContainerValues())]
+            } else {
+                all = sections(parts(view, ContainerValues()))
+            }
             return Self(ForEachSectionCollection<Content>(elements: all), id: \.id, content: content)
         }
     }

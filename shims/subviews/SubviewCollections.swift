@@ -24,9 +24,18 @@ public struct Subview: View, Identifiable {
 public struct SubviewsCollection: View, RandomAccessCollection {
     public typealias SubSequence = SubviewsCollectionSlice
     private let elements: [Subview]
+    fileprivate let form: FormStyleConfiguration.Content?
 
-    init(_ elements: [Subview]) { self.elements = elements }
+    init(_ elements: [Subview]) {
+        self.elements = elements
+        form = nil
+    }
+    init(form: FormStyleConfiguration.Content) {
+        elements = [Subview(index: 0, content: AnyView(form), values: ContainerValues())]
+        self.form = form
+    }
     init(_ children: _VariadicView.Children) {
+        form = nil
         elements = children.enumerated().map { Subview(index: $0.offset, content: AnyView($0.element), values: $0.element[ElementTraits.self]) }
     }
 
@@ -64,7 +73,14 @@ public struct GroupElementsOfContent<Base: View, Result: View>: View {
     let transform: (SubviewsCollection) -> Result
 
     public var body: some View {
-        _VariadicView.Tree(ElementsRoot(transform: transform)) { base }
+        // FormStyleConfiguration.Content is a proxy for the entire form.
+        // On iOS 16, wrapping its resolved sections in a single Section
+        // gives the list an empty data source. Keep the native sections.
+        if let form = (base as? SubviewsCollection)?.form, isSectionResult(Result.self) {
+            form
+        } else {
+            _VariadicView.Tree(ElementsRoot(transform: transform)) { base }
+        }
     }
 }
 
