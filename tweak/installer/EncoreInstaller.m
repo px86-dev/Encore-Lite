@@ -24,11 +24,6 @@ static NSString *const kNewestVersion = @"27.2", *const kNewestBuild = @"24B156"
 // Apps from decrypt.day (tweak/store) are installed with the version spoof off.
 static BOOL installs(void) { return enabled() || ELDecryptDay() != ELDecryptDayOff; }
 
-// What Apple is told when an app is asked for, nil for the truth. If only the newest apps come from decrypt.day, the others come from Apple, which
-// must not send a version for iOS 26: this phone could not open it.
-static BOOL asksForNewest(void) { return ELDecryptDay() == ELDecryptDayAll; }
-static NSString *storeVersion(void) { return asksForNewest() ? kNewestVersion : enabled() ? kVersion : nil; }
-static NSString *storeBuild(void) { return asksForNewest() ? kNewestBuild : enabled() ? kBuild : nil; }
 // What the App Store's pages are told, which decide whether there is a button to tap.
 static NSString *pageVersion(void) { return ELDecryptDay() != ELDecryptDayOff ? kNewestVersion : enabled() ? kVersion : nil; }
 
@@ -129,13 +124,26 @@ static void hookInstaller(void) {
 
 // ----------------------------------------------------------------------------------------------- downloading
 
-// The request that asks for an app names the system version in its body.
-static NSString *sRealVersion, *sRealBuild;      // before the hook
-// A request also names the system in its User-Agent ("... iOS/16.4 ... build/20E247 ..."). appstored composes that text once and keeps it, so after
-// the switch was changed it went on asking as before.
-static NSURLRequest *withStoreAgent(NSURLRequest *request) {
-    NSString *agent = [request valueForHTTPHeaderField:@"User-Agent"], *version = storeVersion() ?: sRealVersion, *build = storeBuild() ?: sRealBuild;
-    if (!agent.length || !version.length || !build.length) return request;
+// appstored shares AMSDevice and its cached User-Agent with sign-in. Leave both alone and
+// change only the outgoing copy for app purchases and update checks. Authentication can
+// use the very same buy host, and a return URL in the query can mention buyProduct.
+static BOOL purchaseURL(NSURL *url) {
+    if (![url.path isEqual:@"/WebObjects/MZBuy.woa/wa/buyProduct"]) return NO;
+    NSString *host = url.host.lowercaseString;
+    return [host isEqual:@"buy.itunes.apple.com"] ||
+        (host.length && [host rangeOfString:@"^p[0-9]+-buy\\.itunes\\.apple\\.com$" options:NSRegularExpressionSearch].location != NSNotFound);
+}
+
+static BOOL updatesURL(NSURL *url) {
+    NSString *host = url.host.lowercaseString;
+    if (![host isEqual:@"amp-api-updates.apps.apple.com"] && ![host isEqual:@"amp-api.apps.apple.com"]) return NO;
+    NSString *path = url.path;
+    return path.length && [path rangeOfString:@"^/v1/catalog/[a-zA-Z]{2}/updates$" options:NSRegularExpressionSearch].location != NSNotFound;
+}
+
+static NSURLRequest *withStoreAgent(NSURLRequest *request, NSString *version, NSString *build) {
+    NSString *agent = [request valueForHTTPHeaderField:@"User-Agent"];
+    if (!agent.length) return request;
     NSString *now = [agent stringByReplacingOccurrencesOfString:@"(?<![A-Za-z])iOS/[0-9.]+" withString:[@"iOS/" stringByAppendingString:version]
                                                         options:NSRegularExpressionSearch range:NSMakeRange(0, agent.length)];
     now = [now stringByReplacingOccurrencesOfString:@"(?<![A-Za-z])build/[0-9A-Za-z]+" withString:[@"build/" stringByAppendingString:build]
@@ -146,9 +154,16 @@ static NSURLRequest *withStoreAgent(NSURLRequest *request) {
     return copy;
 }
 static NSURLRequest *withStoreVersion(NSURLRequest *request) {
-    request = withStoreAgent(request);
-    NSString *url = request.URL.absoluteString, *version = storeVersion(), *build = storeBuild();
-    if (!version || ![url containsString:@"buyProduct"] || ![url containsString:@"buy.itunes.apple.com"] || !request.HTTPBody) return request;
+    NSURL *url = request.URL;
+    if (![url.scheme.lowercaseString isEqual:@"https"]) return request;
+    BOOL purchase = purchaseURL(url);
+    if (!purchase && !updatesURL(url)) return request;
+    // Read the switches once so the body and User-Agent always agree.
+    BOOL newest = ELDecryptDay() == ELDecryptDayAll;
+    if (!newest && !enabled()) return request;
+    NSString *version = newest ? kNewestVersion : kVersion, *build = newest ? kNewestBuild : kBuild;
+    request = withStoreAgent(request, version, build);
+    if (!purchase || !request.HTTPBody) return request;
     NSPropertyListFormat format = NSPropertyListXMLFormat_v1_0;
     NSMutableDictionary *body = [NSPropertyListSerialization propertyListWithData:request.HTTPBody options:NSPropertyListMutableContainers format:&format error:nil];
     if (![body isKindOfClass:NSDictionary.class]) return request;
@@ -165,17 +180,7 @@ static NSURLRequest *withStoreVersion(NSURLRequest *request) {
 
 static void hookStore(void) {
     dlopen("/System/Library/PrivateFrameworks/AppleMediaServices.framework/AppleMediaServices", RTLD_LAZY);
-    Class device = object_getClass(objc_getClass("AMSDevice")), session = objc_getClass("AMSURLSession");
-    for (NSString *name in @[@"productVersion", @"buildVersion"]) {
-        SEL s = NSSelectorFromString(name); const BOOL build = [name isEqual:@"buildVersion"];
-        NSString *real = [objc_getClass("AMSDevice") respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(objc_getClass("AMSDevice"), s) : nil;
-        if (build) sRealBuild = [real copy]; else sRealVersion = [real copy];
-        __block IMP old = NULL;
-        old = hook(device, sel_getName(s), ^id(id self) {
-            NSString *newer = build ? storeBuild() : storeVersion();
-            return newer ?: ((id (*)(id, SEL))old)(self, s);
-        });
-    }
+    Class session = objc_getClass("AMSURLSession");
     {
         SEL s = sel_registerName("dataTaskWithRequest:completionHandler:");
         __block IMP old = NULL;

@@ -6,6 +6,7 @@
 import argparse
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -21,6 +22,11 @@ def main():
     ap.add_argument('--old', required=True)
     ap.add_argument('--jobs', type=int, default=4)      # at a time: each app needs several hundred MB of disk
     args = ap.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        store = Path(folder) / 'StoreVersion'
+        subprocess.run(['clang', '-fobjc-arc', '-Wall', '-Werror', '-framework', 'Foundation',
+                        HERE / 'StoreVersion.m', '-o', store], check=True)
+        subprocess.run([store], check=True)
     old = str(Path(args.old).resolve())
     each = [('parity', ['parity_macho.py']), ('relocate', ['relocate.py']), ('embed', ['embed_macho.py']),
             ('update', ['update.py', '--old', old]), ('update-embed', ['update.py', '--old', old, '--embed'])]
