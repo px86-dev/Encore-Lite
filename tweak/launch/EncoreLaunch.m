@@ -100,9 +100,40 @@ static void watchWithoutHooks(int pid, int looks) {
     } else if (looks > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ watchWithoutHooks(pid, looks - 1); });
 }
 
+#import "../UpdatePolicy.h"
+#import "ActivityUI.h"
+static void relay(void) {
+    static NSMutableDictionary *tokens;
+    if (!tokens) tokens = [NSMutableDictionary dictionary];
+    NSDictionary *states = ELSnapshot();
+    for (NSString *bid in tokens.allKeys) {
+        if (states[bid]) continue;
+        int t = [tokens[bid] intValue];
+        notify_set_state(t, 0);
+        notify_cancel(t);
+        [tokens removeObjectForKey:bid];
+    }
+    if (states.count > 2048) return;
+    for (NSString *bid in states) {
+        if (!ELValidID(bid) || ![states[bid] isKindOfClass:NSNumber.class]) continue;
+        int t = [tokens[bid] intValue];
+        if (!tokens[bid]) {
+            if (notify_register_check(ELChannel(bid).UTF8String, &t)) continue;
+            tokens[bid] = @(t);
+        }
+        notify_set_state(t, [states[bid] boolValue] ? 0 : 1);
+    }
+}
+
+
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
         if (!ELSystemHere()) return;
+        static int selectionToken;
+        dispatch_queue_t queue = dispatch_queue_create("dev.px86.encorelite.relay", DISPATCH_QUEUE_SERIAL);
+        notify_register_dispatch(EL_POLICY_CHANGED, &selectionToken, queue, ^(int t){ relay(); });
+        dispatch_async(queue, ^{ relay(); ELWatchSummary(); });
+        dispatch_async(dispatch_get_main_queue(), ^{ ELStartUI(); });
         static int notices;
         notify_register_dispatch("dev.px86.encore-lite.no-hooks", &notices, dispatch_get_main_queue(), ^(int token) {
             uint64_t pid = 0;

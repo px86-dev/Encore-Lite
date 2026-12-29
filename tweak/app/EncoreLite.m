@@ -902,12 +902,42 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
     return NSOrderedSame;
 }
 
+#import "../UpdatePolicy.h"
+static NSString *const selectionKey = @"EncoreUpdateSelection", *const hiddenKey = @"EncoreHiddenUpdates";
+
+// Every update is shown until its switch is turned off. Keep choices across refreshes, but publish only the hidden apps of the
+// current list: a native update must not remain hidden once an app no longer needs Encore.
+static NSString *installedVersion(NSString *bid) {
+    id proxy = ((id (*)(id, SEL, id))objc_msgSend)(NSClassFromString(@"LSApplicationProxy"), NSSelectorFromString(@"applicationProxyForIdentifier:"), bid);
+    if (![proxy respondsToSelector:NSSelectorFromString(@"isInstalled")] || ![[proxy valueForKey:@"isInstalled"] boolValue]) return nil;
+    return [proxy respondsToSelector:NSSelectorFromString(@"shortVersionString")] ? [proxy valueForKey:@"shortVersionString"] : nil;
+}
+static BOOL showsUpdate(NSString *bid) {
+    id choice = [NSUserDefaults.standardUserDefaults dictionaryForKey:selectionKey][bid];
+    return ![choice isKindOfClass:NSNumber.class] || [choice boolValue];
+}
+static void publishSelection(NSArray *apps) {
+    if (!apps) return; // No successful scan yet.
+    NSMutableDictionary *active = [NSMutableDictionary dictionary];
+    NSMutableDictionary *hidden = [[NSUserDefaults.standardUserDefaults dictionaryForKey:hiddenKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+    for (NSDictionary *app in apps) {
+        NSString *bid = app[@"id"];
+        if (!ELValidID(bid) || showsUpdate(bid)) continue;
+        active[bid] = @NO;
+        hidden[bid] = @{@"track": app[@"track"], @"country": app[@"country"]};
+    }
+    [NSUserDefaults.standardUserDefaults setObject:hidden forKey:hiddenKey];
+    if (![(ELSnapshot() ?: @{}) isEqual:active] && [active writeToFile:ELPolicyPath atomically:YES])
+        notify_post(EL_POLICY_CHANGED);
+}
+
 // The App Store's daemon knows which installed apps have an update, but not what they need: that is in Apple's public list of apps.
 // Nothing is installed by this. The daemon is asked for a fresh list first: its own can be months old.
 @interface NewerVersions : NSObject
 @property (nonatomic, readonly) NSArray<NSDictionary *> *apps;      // id, name, version, minimum, track; nil before the first answer
 @property (nonatomic, readonly) BOOL loading;
 @property (nonatomic, readonly) NSString *error;
+@property (nonatomic, readonly) NSString *progress;                 // what is being done while it loads
 + (instancetype)shared;
 - (void)load:(BOOL)again;
 @end
@@ -926,8 +956,14 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self->_run != run) return;
         self->_run = nil; self->_loading = NO; self->_error = error;
-        if (apps) { self->_apps = apps; self->_when = NSDate.date; }
+        if (apps) { self->_apps = apps; self->_when = NSDate.date; publishSelection(self.apps); }
         [self changed];
+    });
+}
+- (void)run:(NSObject *)run says:(NSString *)progress {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_run != run) return;
+        self->_progress = progress; [self changed];
     });
 }
 - (void)load:(BOOL)again {
@@ -935,7 +971,7 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
     dlopen("/System/Library/PrivateFrameworks/AppStoreDaemon.framework/AppStoreDaemon", RTLD_LAZY);
     id store = [NSClassFromString(@"ASDSoftwareUpdatesStore") new]; NSObject *run = _run = [NSObject new];
     SEL reload = NSSelectorFromString(@"reloadFromServerWithCompletionBlock:"), get = NSSelectorFromString(@"getUpdatesWithCompletionBlock:");
-    _loading = YES; _error = nil; [self changed];
+    _loading = YES; _error = nil; _progress = EL(@"newer.asking"); [self changed];
     if (![store respondsToSelector:reload] || ![store respondsToSelector:get]) { [self end:run apps:nil error:EL(@"newer.missing")]; return; }
     ((void (*)(id, SEL, id))objc_msgSend)(store, reload, ^(id first, id second) {
         ((void (*)(id, SEL, id))objc_msgSend)(store, get, ^(NSArray *updates, NSError *error) {
@@ -958,8 +994,21 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
         if (!byCountry[code]) byCountry[code] = [NSMutableArray array];
         [byCountry[code] addObject:track]; installed[track] = identifier;
     }
+    // The daemon forgets the hidden ones (tweak/installer), so they are asked for by what was noted: their switches have to stay.
+    NSMutableDictionary *hidden = [[NSUserDefaults.standardUserDefaults dictionaryForKey:hiddenKey] mutableCopy] ?: [NSMutableDictionary dictionary], *own = [NSMutableDictionary dictionary];
+    const BOOL offered = access(kOffFile.fileSystemRepresentation, F_OK) != 0 || ELDecryptDay() == ELDecryptDayAll;
+    for (NSString *identifier in hidden.allKeys) {
+        NSString *track = text(hidden[identifier][@"track"]), *code = text(hidden[identifier][@"country"]), *version = installedVersion(identifier);
+        if (installed[track] || !version.length || !track.length || !code.length) { if (showsUpdate(identifier) || !version.length) [hidden removeObjectForKey:identifier]; continue; }
+        if (!offered) continue;
+        if (!byCountry[code]) byCountry[code] = [NSMutableArray array];
+        [byCountry[code] addObject:track]; installed[track] = identifier; own[track] = version;
+    }
+    [NSUserDefaults.standardUserDefaults setObject:hidden forKey:hiddenKey];
     NSMutableArray *found = [NSMutableArray array]; __block NSError *failed = nil; dispatch_group_t group = dispatch_group_create();
     NSString *system = UIDevice.currentDevice.systemVersion;
+    const NSUInteger all = installed.count; __block NSUInteger done = 0;
+    [self run:run says:[NSString stringWithFormat:EL(@"newer.progress"), 0ul, (unsigned long)all]];
     for (NSString *code in byCountry) for (NSUInteger i = 0; i < byCountry[code].count; i += 50) {
         NSArray *some = [byCountry[code] subarrayWithRange:NSMakeRange(i, MIN(50, byCountry[code].count - i))];
         NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://itunes.apple.com/lookup?entity=software&country=%@&id=%@", code, [some componentsJoinedByString:@","]]];
@@ -973,8 +1022,11 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
                     if (![app isKindOfClass:NSDictionary.class]) continue;
                     NSString *track = [NSString stringWithFormat:@"%@", app[@"trackId"]], *minimum = text(app[@"minimumOsVersion"]);
                     if (!installed[track] || !minimum.length || minimum.integerValue >= 26 || compareVersions(minimum, system) != NSOrderedDescending) continue;
-                    [found addObject:@{@"id": installed[track], @"track": track, @"name": text(app[@"trackName"]), @"version": text(app[@"version"]), @"minimum": minimum}];
+                    if (own[track] && compareVersions(own[track], text(app[@"version"])) != NSOrderedAscending) continue;      // updated since
+                    [found addObject:@{@"id": installed[track], @"track": track, @"country": code, @"name": text(app[@"trackName"]), @"version": text(app[@"version"]), @"minimum": minimum}];
                 }
+                done += some.count;
+                [self run:run says:[NSString stringWithFormat:EL(@"newer.progress"), (unsigned long)done, (unsigned long)all]];
             }
             dispatch_group_leave(group);
         }] resume];
@@ -1058,15 +1110,25 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 }
 - (void)again { [NewerVersions.shared load:YES]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self changed]; }
-- (void)changed { _notes = versionNotes(); _apps = NewerVersions.shared.apps; if (!NewerVersions.shared.loading) [self.refreshControl endRefreshing]; [self.tableView reloadData]; }
+- (void)changed {
+    _notes = versionNotes();
+    _apps = NewerVersions.shared.apps;
+    if (!NewerVersions.shared.loading) {
+        [self.refreshControl endRefreshing];
+        if (!NewerVersions.shared.error) publishSelection(_apps);
+    }
+    [self.tableView reloadData];
+}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_apps.count, 1); }
-- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section { return _apps.count ? EL(@"newer.header") : nil; }
+- (NSString *)tableView:(UITableView *)table titleForHeaderInSection:(NSInteger)section {
+    return !_apps.count ? nil : NewerVersions.shared.loading ? NewerVersions.shared.progress : EL(@"newer.header");
+}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section { return NewerVersions.shared.error ?: EL(@"newer.footer"); }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)at {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration]; NSArray *apps = _apps;
     if (!apps.count) {
-        content.text = NewerVersions.shared.loading ? EL(@"newer.loading") : apps ? EL(@"newer.none") : EL(@"newer.failed");
+        content.text = NewerVersions.shared.loading ? NewerVersions.shared.progress : apps ? EL(@"newer.none") : EL(@"newer.failed");
         content.textProperties.color = UIColor.secondaryLabelColor; cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         NSDictionary *app = apps[at.row];
@@ -1076,7 +1138,23 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
         content.image = iconOf(app[@"id"]);
         content.imageProperties.maximumSize = content.imageProperties.reservedLayoutSize = CGSizeMake(36, 36);
         content.imageProperties.tintColor = UIColor.tertiaryLabelColor;
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        NSString *bid = app[@"id"];
+        UISwitch *toggle = [UISwitch new];
+        toggle.accessibilityLabel = app[@"name"];
+        toggle.on = showsUpdate(bid);
+        __weak NewerController *owner = self;
+        [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            NewerController *controller = owner;
+            if (!controller || !ELValidID(bid)) return;
+            UISwitch *sender = action.sender;
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            NSMutableDictionary *choices = [[defaults dictionaryForKey:selectionKey] mutableCopy] ?: [NSMutableDictionary dictionary];
+            choices[bid] = @(sender.on);
+            [defaults setObject:choices forKey:selectionKey];
+            publishSelection(controller->_apps);
+            if (sender.on) [NewerVersions.shared load:YES];         // Apple sends it again
+        }] forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
     }
     cell.contentConfiguration = content;
     return cell;
@@ -1509,9 +1587,14 @@ static NSString *const kClear = @"logs";    // a request without an app
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionNewer) {
         NewerVersions *newer = NewerVersions.shared;
-        content = [UIListContentConfiguration valueCellConfiguration];
-        content.text = EL(@"newer.row"); content.secondaryText = newer.apps ? [NSString stringWithFormat:@"%lu", (unsigned long)newer.apps.count] : newer.loading ? EL(@"newer.loading") : nil;
+        content = newer.loading ? [UIListContentConfiguration subtitleCellConfiguration] : [UIListContentConfiguration valueCellConfiguration];
+        content.text = EL(@"newer.row"); content.secondaryText = newer.loading ? newer.progress : newer.apps ? [NSString stringWithFormat:@"%lu", (unsigned long)newer.apps.count] : nil;
+        content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        if (newer.loading) {
+            UIActivityIndicatorView *busy = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+            [busy startAnimating]; cell.accessoryView = busy;
+        }
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionFiles) {
         unsigned long long all = 0; for (NSDictionary *app in _apps) all += [app[@"kept"] unsignedLongLongValue];

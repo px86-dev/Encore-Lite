@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """When EncoreStore asks the App Store's daemon for a new list of updates: reloadUpdates() itself, with a made-up daemon.
-And what EncoreInstaller takes out of the daemon's database before that: forgetOldUpdates() itself, with a database like the real one."""
+And what EncoreInstaller takes out of the daemon's database before that: forgetOldUpdates() itself, with a database like the real one.
+The same for the apps that are turned off in the control app: forgetHiddenUpdates()."""
 import re
 import subprocess
 import sys
@@ -79,6 +80,15 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 2);
     [defaults setObject:@"17.2.1" forKey:key]; forgetOldUpdates();
     assert(count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 0);
+    NSFileManager *files = NSFileManager.defaultManager; NSData *before = [NSData dataWithContentsOfFile:ELPolicyPath];
+    assert(!sqlite3_exec(db, "DELETE FROM app_updates; INSERT INTO app_updates VALUES ('hidden', 0), ('hidden', 2), ('shown', 0), ('unknown', 0);"
+        "DELETE FROM mapi_app_update; INSERT INTO mapi_app_update VALUES ('hidden', 0), ('hidden', 1)", NULL, NULL, NULL));
+    [files removeItemAtPath:ELPolicyPath error:nil]; forgetHiddenUpdates();                 // no choice was made yet
+    assert(count(db, "SELECT count(*) FROM app_updates") == 4 && count(db, "SELECT count(*) FROM mapi_app_update") == 2);
+    assert(([@{@"hidden": @NO, @"shown": @YES} writeToFile:ELPolicyPath atomically:YES])); forgetHiddenUpdates();
+    assert(count(db, "SELECT count(*) FROM app_updates WHERE bundle_id = 'hidden'") == 1 && count(db, "SELECT count(*) FROM app_updates WHERE update_state = 0") == 2);
+    assert(count(db, "SELECT count(*) FROM mapi_app_update") == 1);
+    if (before) [before writeToFile:ELPolicyPath atomically:YES]; else [files removeItemAtPath:ELPolicyPath error:nil];
     sqlite3_close(db); [defaults setObject:@"17.2.1" forKey:key]; forgetOldUpdates();       // not found: tried again the next time
     assert([[defaults stringForKey:key] isEqual:@"17.2.1"]);
     [defaults removeObjectForKey:key]; sqlite3_close(other);

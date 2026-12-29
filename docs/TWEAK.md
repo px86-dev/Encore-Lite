@@ -29,6 +29,9 @@ with a higher reported firmware version reach the check. On another iOS Sileo ma
    run on iOS 16 without help. `/private/var/tmp/encore-installer.off` turns it off.
    `appstored` keeps the updates it was offered and tells Apple they are installed, so Apple never takes one back. When the reported version has
    changed, the hook deletes the ones that wait from its database before the next list is asked for, which `EncoreStore` does when the App Store opens.
+   It also deletes those of the apps that are turned off under **Apps You Can Update**, each time the list is read, counted for the badge, or
+   updated as a whole ([UpdatePolicy.h](../tweak/UpdatePolicy.h)). This is not a lock on automatic updates: iOS can still install one right after it
+   got a new list, before anyone has read it.
    The same switch makes TestFlight report iOS 18.7 (22H20) for beta compatibility checks. On RootHide, enable
    tweak injection for TestFlight and reopen it after changing the switch. A beta may still need APIs missing on iOS 16.
 2. launchd starts `encore-patch auto` when the folder of installed apps changes. It takes apps that are as the App Store
@@ -44,6 +47,8 @@ The app does not open until step 2 has finished, about 20 to 60 seconds after th
 `EncoreLaunch` ([source](../tweak/launch/EncoreLaunch.m)), in SpringBoard, shows an alert when it is opened before that, instead of
 letting it crash. Apps that were restored, or could not be adapted, are not held back: `encore-patch` lists those in
 `/private/var/tmp/encore-launch.plist`. SpringBoard has to be restarted once after installing the package for this.
+While an app is adapted, `EncoreLaunch` also shows it ([ActivityUI.h](../tweak/launch/ActivityUI.h)): the icon of Encore Lite and a ring on both sides of
+the Dynamic Island, or a small rolling icon below the status bar on phones without one, for at least 6 seconds, and a mark on the app's icon.
 
 ```
 encore-patch list                  what is installed, and its state

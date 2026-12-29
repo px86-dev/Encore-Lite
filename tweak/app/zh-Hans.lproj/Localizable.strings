@@ -85,8 +85,9 @@
 "newer.row" = "可更新的 App";
 "newer.hint" = "你已安装、且最新版本需要更高版本 iOS 的 App。";
 "newer.header" = "最新版本需要更高版本的 iOS";
-"newer.footer" = "轻点 App 即可前往 App Store 更新。如果已开启自动更新，App Store 也可能会自行更新这些 App。下拉可重新检查。";
-"newer.loading" = "正在检查…";
+"newer.footer" = "关闭后，该 App 不会出现在 App Store 更新列表中。轻点名称查看详情。此开关不会停用自动更新。下拉刷新。";
+"newer.asking" = "正在向 App Store 查询更新…";
+"newer.progress" = "正在检查 %lu/%lu 个 App…";
 "newer.none" = "没有可更新的 App";
 "newer.failed" = "无法检查";
 "newer.missing" = "此 iOS 版本没有该功能。";

@@ -7,6 +7,7 @@
 #import "../AppleApps.h"
 #import "../DecryptDayMode.h"
 #import "../System.h"
+#import "../UpdatePolicy.h"
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -202,11 +203,29 @@ static void hookStore(void) {
 // appstored keeps the updates it was given, and tells Apple that those are installed. Apple then has nothing newer to send, and what it does not
 // send stays: after the switch was turned off, updates for iOS 18 were offered for good, however often the list was asked for. So the ones that wait
 // are forgotten when the version that Apple is told has changed. Not those that are being installed (another state), nor what was installed (1).
-static int forgetUpdates(const char *path) {
+// With `hidden`, only those of the apps that are turned off in the control app: Apple offers them because it is told a newer iOS.
+static BOOL forgetHidden(sqlite3 *db, NSString *table, int *forgotten) {
+    NSDictionary *states = ELSnapshot(); NSMutableArray<NSString *> *apps = [NSMutableArray array]; sqlite3_stmt *row = NULL;
+    if (sqlite3_prepare_v2(db, [NSString stringWithFormat:@"SELECT bundle_id FROM %@ WHERE update_state = 0", table].UTF8String, -1, &row, NULL) != SQLITE_OK) return NO;
+    while (sqlite3_step(row) == SQLITE_ROW) {
+        const char *text = (const char *)sqlite3_column_text(row, 0); NSString *app = text ? @(text) : nil;
+        if (ELHidden(app, states)) [apps addObject:app];
+    }
+    sqlite3_finalize(row);
+    for (NSString *app in apps) {
+        if (sqlite3_prepare_v2(db, [NSString stringWithFormat:@"DELETE FROM %@ WHERE update_state = 0 AND bundle_id = ?", table].UTF8String, -1, &row, NULL) != SQLITE_OK) return NO;
+        sqlite3_bind_text(row, 1, app.UTF8String, -1, SQLITE_TRANSIENT);
+        if (sqlite3_step(row) == SQLITE_DONE) *forgotten += sqlite3_changes(db);
+        sqlite3_finalize(row);
+    }
+    return YES;
+}
+static int forgetUpdates(const char *path, BOOL hidden) {
     sqlite3 *db = NULL; int forgotten = -1;
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK) {
         sqlite3_busy_timeout(db, 3000);
         for (NSString *table in @[@"app_updates", @"mapi_app_update"]) {        // the second has what the newer kind of request brings
+            if (hidden) { int some = 0; if (forgetHidden(db, table, &some)) forgotten = MAX(forgotten, 0) + some; continue; }
             NSString *sql = [NSString stringWithFormat:@"DELETE FROM %@ WHERE update_state = 0", table];
             if (sqlite3_exec(db, sql.UTF8String, NULL, NULL, NULL) == SQLITE_OK) forgotten = MAX(forgotten, 0) + sqlite3_changes(db);
         }
@@ -214,14 +233,25 @@ static int forgetUpdates(const char *path) {
     sqlite3_close(db);
     return forgotten;                   // -1: it is not the one with the updates
 }
+// Its folder has a different name on every phone, but appstored has it open.
+static int forgetInStore(BOOL hidden) {
+    int forgotten = -1; char path[MAXPATHLEN];
+    for (int fd = 3; fd < 512 && forgotten < 0; fd++)
+        if (!fcntl(fd, F_GETPATH, path) && strstr(path, "/Persistence/") && !strcmp(path + strlen(path) - 3, ".db")) forgotten = forgetUpdates(path, hidden);
+    return forgotten;
+}
+static void forgetHiddenUpdates(void) {
+    if (!storeVersion()) return;            // Apple only offers what this iOS runs
+    @synchronized (@"EncoreLiteHidden") {
+        int forgotten = forgetInStore(YES);
+        if (forgotten) os_log(OS_LOG_DEFAULT, "EncoreInstaller: %d hidden updates forgotten", forgotten);
+    }
+}
 static void forgetOldUpdates(void) {
     NSString *const key = @"EncoreLiteListVersion", *now = storeVersion() ?: sRealVersion;
     @synchronized (key) {
         if (!now.length || [[NSUserDefaults.standardUserDefaults stringForKey:key] isEqual:now]) return;
-        int forgotten = -1; char path[MAXPATHLEN];
-        // Its folder has a different name on every phone, but appstored has it open.
-        for (int fd = 3; fd < 512 && forgotten < 0; fd++)
-            if (!fcntl(fd, F_GETPATH, path) && strstr(path, "/Persistence/") && !strcmp(path + strlen(path) - 3, ".db")) forgotten = forgetUpdates(path);
+        const int forgotten = forgetInStore(NO);
         os_log(OS_LOG_DEFAULT, "EncoreInstaller: the store is told iOS %{public}@ now, %d waiting updates forgotten", now, forgotten);
         if (forgotten >= 0) [NSUserDefaults.standardUserDefaults setObject:now forKey:key];
     }
@@ -236,6 +266,22 @@ static void hookUpdates(void) {
             ((void (*)(id, SEL, id))old)(self, s, reply);
         });
     }
+    // Whoever reads the list, counts it for the badge, or updates all of it: without the hidden ones. A new list from Apple brings them back.
+    for (NSString *name in @[@"UpdatesService", @"SoftwareUpdateListener"])
+        for (NSString *read in @[@"getUpdatesWithReplyHandler:", @"getUpdatesWithCompletionBlock:", @"getUpdatesIncludingMetricsWithReplyHandler:",
+                                 @"getUpdatesIncludingMetricsWithCompletionBlock:", @"refreshUpdateCountWithReplyHandler:", @"refreshUpdateCountWithCompletionBlock:",
+                                 @"updateAllWithOrder:replyHandler:", @"updateAllWithOrder:completionBlock:"]) {
+            SEL s = NSSelectorFromString(read); Method m = class_getInstanceMethod(NSClassFromString(name), s);
+            if (!m || method_getTypeEncoding(m)[0] != 'v') continue;
+            __block IMP old = NULL;         // numbers, not objects: the first ones have no second argument
+            old = hook(NSClassFromString(name), read.UTF8String, ^(id self, uintptr_t one, uintptr_t two) {
+                @autoreleasepool { forgetHiddenUpdates(); }
+                ((void (*)(id, SEL, uintptr_t, uintptr_t))old)(self, s, one, two);
+            });
+            os_log(OS_LOG_DEFAULT, "EncoreInstaller: %{public}@ %{public}@ goes without hidden updates", name, read);
+        }
+    static int changed;
+    notify_register_dispatch(EL_POLICY_CHANGED, &changed, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^(int token) { @autoreleasepool { forgetHiddenUpdates(); } });
 }
 
 // ------------------------------------------------------------------------------------------------- store pages

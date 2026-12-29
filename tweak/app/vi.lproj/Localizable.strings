@@ -85,8 +85,9 @@
 "newer.row" = "Ứng dụng có thể cập nhật";
 "newer.hint" = "Ứng dụng bạn đang có mà phiên bản mới nhất cần iOS mới hơn.";
 "newer.header" = "Bản mới nhất cần iOS mới hơn";
-"newer.footer" = "Chọn ứng dụng để cập nhật trong App Store. Nếu bật tự động cập nhật, App Store cũng có thể tự cập nhật chúng. Kéo xuống để kiểm tra lại.";
-"newer.loading" = "Đang kiểm tra…";
+"newer.footer" = "Tắt để ẩn ứng dụng khỏi danh sách cập nhật của App Store. Chạm tên để xem chi tiết. Công tắc không tắt cập nhật tự động. Kéo xuống để kiểm tra lại.";
+"newer.asking" = "Đang hỏi App Store về bản cập nhật…";
+"newer.progress" = "Đang kiểm tra %lu/%lu ứng dụng…";
 "newer.none" = "Không có gì để cập nhật";
 "newer.failed" = "Không kiểm tra được";
 "newer.missing" = "iOS này không có chức năng đó.";
