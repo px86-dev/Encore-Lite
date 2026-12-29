@@ -605,6 +605,31 @@ Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &S, const Findi
         }
         for (uint64_t at : unneeded(data, encore_parse_imports(data).entries, sys)) store<uint32_t>(data, at, LC_WEAK);
     } catch (const std::runtime_error &) {}                  // leave those imports as they are
+
+    // Apps built for iOS 26 target A12+ (ARMv8.3+) and emit LDAPR{,B,H} (and zero-offset LDAPUR/STLUR),
+    // which trigger SIGILL on A11 and earlier CPUs (iPhone 8 / 8 Plus / X). Rewrite in place to ARMv8.0 LDAR/STLR.
+    eachCommand(data, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (cmd != LC_SEGMENT) return;
+        for (uint32_t i = 0, n = load<uint32_t>(data, at + 64); i < n; i++) {
+            const uint64_t s = at + 72 + (uint64_t)i * 80;
+            const uint32_t flags = load<uint32_t>(data, s + 64);
+            if ((flags & 0x80000400u) == 0) continue;        // S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS
+            char sect[17] = {}; memcpy(sect, data.data() + s, 16);
+            if (!strcmp(sect, "__stubs") || !strcmp(sect, "__stub_helper") ||
+                !strcmp(sect, "__auth_stubs") || !strcmp(sect, "__objc_stubs")) continue;
+            const uint64_t size = load<uint64_t>(data, s + 40);
+            const uint32_t offset = load<uint32_t>(data, s + 48);
+            if (!offset || size < 4 || offset > data.size() || size > data.size() - offset) continue;
+            for (uint64_t p = offset, end = offset + (size & ~3ULL); p < end; p += 4) {
+                uint32_t w; memcpy(&w, data.data() + p, 4);
+                uint32_t rep = w;
+                if ((w & 0x3FFFFC00u) == 0x38BFC000u) rep = (w & 0xC00003FFu) | 0x08DFFC00u;      // LDAPR{,B,H} -> LDAR{,B,H}
+                else if ((w & 0x3FFFFC00u) == 0x19400000u) rep = (w & 0xC00003FFu) | 0x08DFFC00u; // LDAPUR{,B,H} #0 -> LDAR{,B,H}
+                else if ((w & 0x3FFFFC00u) == 0x19000000u) rep = (w & 0xC00003FFu) | 0x089FFC00u; // STLUR{,B,H} #0 -> STLR{,B,H}
+                if (rep != w) memcpy(data.data() + p, &rep, 4);
+            }
+        }
+    });
     return data;
 }
 
@@ -706,6 +731,26 @@ bool encore_needs_rewrite(const Bytes &original, const RewriteSettings &S, const
     } catch (const std::runtime_error &) { return false; }
     try { for (auto &e : encore_parse_reexports(original)) info.entries.push_back(std::move(e)); } catch (const std::runtime_error &) {}
     if (!unneeded(original, info.entries, sys).empty() || newerHooks(original, S.runtimeHooks)) return true;
+    bool hasArmv83 = false;
+    eachCommand(original, [&](uint32_t cmd, uint32_t, uint64_t at) {
+        if (hasArmv83 || cmd != LC_SEGMENT) return;
+        for (uint32_t i = 0, n = load<uint32_t>(original, at + 64); i < n && !hasArmv83; i++) {
+            const uint64_t s = at + 72 + (uint64_t)i * 80;
+            if ((load<uint32_t>(original, s + 64) & 0x80000400u) == 0) continue;
+            char sect[17] = {}; memcpy(sect, original.data() + s, 16);
+            if (!strcmp(sect, "__stubs") || !strcmp(sect, "__stub_helper") ||
+                !strcmp(sect, "__auth_stubs") || !strcmp(sect, "__objc_stubs")) continue;
+            const uint64_t size = load<uint64_t>(original, s + 40);
+            const uint32_t offset = load<uint32_t>(original, s + 48);
+            if (!offset || size < 4 || offset > original.size() || size > original.size() - offset) continue;
+            for (uint64_t p = offset, end = offset + (size & ~3ULL); p < end; p += 4) {
+                uint32_t w; memcpy(&w, original.data() + p, 4);
+                const uint32_t m = w & 0x3FFFFC00u;
+                if (m == 0x38BFC000u || m == 0x19400000u || m == 0x19000000u) { hasArmv83 = true; break; }
+            }
+        }
+    });
+    if (hasArmv83) return true;
     auto known = [](const std::map<std::string, std::unordered_set<std::string>> &m, const std::string &leaf, const std::string &n) {
         auto it = m.find(leaf); return it != m.end() && it->second.count(n) != 0;
     };
