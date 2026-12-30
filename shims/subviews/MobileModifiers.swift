@@ -24,32 +24,39 @@ import SwiftUI
 
 // Both task modifiers are resilient: clients reach them only through the
 // initializer below and the type's metadata.
+// The field order must match the older _TaskModifier / _TaskValueModifier:
+// an app whose minimum is at least 26.4 inlines task(name:) with the check for
+// 26.4 folded to true, so it calls the initializer below, while the opaque
+// result type the app was compiled with still resolves at run time to the old
+// modifier on iOS 16. The old value witnesses then copy and retain this value
+// as though action came first (swift_retain on the function pointer crashed
+// Ariane). Keeping the same layout makes both descriptions of the bytes true.
 @available(iOS 18.0, *)
 public struct _TaskModifier2: ViewModifier {
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
 
     nonisolated public init(name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {
-        self.priority = priority
         nonisolated(unsafe) let run = action
         self.action = { await run() }
+        self.priority = priority
     }
     public func body(content: Content) -> some View { content.task(priority: priority, action) }
 }
 
 @available(iOS 18.0, *)
 public struct _TaskValueModifier2<ID: Equatable>: ViewModifier {
-    let id: ID
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
+    let id: ID
 
     nonisolated public init(id: ID, name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {
-        self.id = id
-        self.priority = priority
         nonisolated(unsafe) let run = action
         self.action = { await run() }
+        self.priority = priority
+        self.id = id
     }
     public func body(content: Content) -> some View { content.task(id: id, priority: priority, action) }
 }

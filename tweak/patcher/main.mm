@@ -906,7 +906,9 @@ static void noteRoot(const App &a, const struct stat &like) {
     const char *root = jailbreakRoot().fileSystemRepresentation;
     writeFile([[a.path stringByAppendingPathComponent:kEmbedded] stringByAppendingPathComponent:kRootNote], root, strlen(root), &like);
 }
-// Copies the package's files an app needs into it: `names` is relative to kLibraries and to kEmbedded.
+// Puts the package's files an app needs into it: `names` is relative to kLibraries and to kEmbedded. A hard link when the two are on the same
+// volume (the normal case: about 14 MB less for each app, and the same pages in memory for all of them), else a copy. A symbolic link is not
+// an option: the app's sandbox refuses its target in the jailbreak's folder (errno 1).
 static void embed(const App &a, NSArray<NSString *> *names) {
     struct stat like, folder;
     if (stat([a.path stringByAppendingPathComponent:a.executable].fileSystemRepresentation, &like) || stat(a.path.fileSystemRepresentation, &folder)) fail(@"%@ cannot be read", a.name);
@@ -917,8 +919,15 @@ static void embed(const App &a, NSArray<NSString *> *names) {
             if (!mkdir(at.fileSystemRepresentation, 0755)) (void)lchown(at.fileSystemRepresentation, folder.st_uid, folder.st_gid);
             else if (errno != EEXIST) fail(@"cannot create %@: %s", at, strerror(errno));
         }
-        Bytes b = readFile([kLibraries stringByAppendingPathComponent:name]);
-        writeFile([a.path stringByAppendingPathComponent:rel], b.data(), b.size(), &like);
+        NSString *source = [kLibraries stringByAppendingPathComponent:name];
+        NSString *target = [a.path stringByAppendingPathComponent:rel], *temporary = [target stringByAppendingString:@".encore-new"];
+        unlink(temporary.fileSystemRepresentation);
+        if (!link(source.fileSystemRepresentation, temporary.fileSystemRepresentation)) {
+            if (rename(temporary.fileSystemRepresentation, target.fileSystemRepresentation)) { int e = errno; unlink(temporary.fileSystemRepresentation); fail(@"cannot write %@: %s", target, strerror(e)); }
+            continue;
+        }
+        Bytes b = readFile(source);
+        writeFile(target, b.data(), b.size(), &like);
     }
     if (names.count) linkShort(a.path, &folder);
     if (names.count) noteRoot(a, like);

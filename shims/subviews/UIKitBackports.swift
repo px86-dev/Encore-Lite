@@ -38,11 +38,36 @@ public func stopScrolling(_ scroll: UIScrollView, _ command: Selector) {
 
 // UITextView on iOS 16 owns its selection UI. Native interactions in its
 // array must always fail a cast to iOS 17's separate display interaction.
+// Apps that build their own text view (Termius's GhosttyTerminalView) create one
+// and set its cursor view; there is nothing to display here, but it must stay alive.
 @objc(UITextSelectionDisplayInteraction)
 public final class EncoreSelectionDisplayInteraction: NSObject, UIInteraction {
     public private(set) weak var view: UIView?
+    @objc public private(set) weak var textInput: AnyObject?
+    @objc public private(set) weak var delegate: AnyObject?
+    // UIKit's getter is isActivated, its setter setActivated: (Swift would name the setter setIsActivated:).
+    private var activatedStorage = false
+    @objc public var activated: Bool {
+        get { activatedStorage }
+        set { activatedStorage = newValue }
+    }
+    @objc public var isActivated: Bool {
+        get { activatedStorage }
+        set { activatedStorage = newValue }
+    }
+    @objc public var cursorView: UIView?
+    @objc public var highlightView: UIView?
+    @objc public var handleViews: [UIView]?
+    @objc public init(textInput: AnyObject?, delegate: AnyObject?) {
+        self.textInput = textInput
+        self.delegate = delegate
+        super.init()
+    }
+    public override init() { super.init() }
     public func willMove(to view: UIView?) {}
     public func didMove(to view: UIView?) { self.view = view }
+    @objc public func layoutManagedSubviews() {}
+    @objc public func setNeedsSelectionUpdate() {}
 }
 
 #if !ENCORE_MODERN  // the EncoreModern UIKit seam defines frame(in:)
