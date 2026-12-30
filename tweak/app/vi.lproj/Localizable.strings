@@ -199,6 +199,10 @@
 "install.unsupported" = "Encore Lite không có trình cài đặt nào cho phiên bản iOS này.";
 "install.progress" = "Đang cài đặt… %d%%";
 "install.failed" = "iOS không cài được ứng dụng: %@";
+"install.trollstore" = "Đang cài đặt bằng TrollStore…";
+"install.trollstoreFailed" = "TrollStore không cài được ứng dụng: %@";
+"install.trollstoreTimeout" = "TrollStore cài ứng dụng quá lâu. Hãy xuất nhật ký để xem lý do.";
+"install.needs" = "Ứng dụng không đến từ App Store cần TrollStore hoặc AppSync Unified để cài đặt.";
 "install.unknown" = "lỗi không xác định";
 "install.patchError" = "Ứng dụng đã cài nhưng không chuẩn bị để chạy được: %@";
 "install.timeout" = "Ứng dụng đã cài nhưng bước chuẩn bị mất quá lâu. Hãy xuất nhật ký để xem lý do.";

@@ -1903,9 +1903,9 @@ static void clearLogs() {
 }
 
 // The control app asks by leaving a file in kChoices, named after the app, that says "adapt" (patch it, or update its patch), "leave"
-// (as the App Store delivers it, from now on), "discard" (the kept files), "libraries" (copy ours into it again), "want" (HerePicked) or "unwant". Or one that says
-// "clear-logs", or "clean", for what a run that was cut off left in kWork: automaticPass has just removed that when it gets here.
-// Anyone may write there, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps.
+// (as the App Store delivers it, from now on), "discard" (the kept files), "libraries" (copy ours into it again), "want" (HerePicked) or "unwant". Or
+// "install" (its IPA, with TrollStore: installWithTrollStore). Or one that says "clear-logs", or "clean", for what a run that was cut off left in kWork: automaticPass has just removed that when it gets here.
+// Anyone may write there, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps, except "install".
 // While this file is there, an app that is patched already is only updated when that is asked for. The control app makes and removes
 // it, which starts a run.
 static NSString *const kManual = [kChoices stringByAppendingPathComponent:@".manual"];
@@ -1948,8 +1948,31 @@ static void forgetFailure(NSString *identifier) {
     NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:file];
     [failures removeObjectForKey:identifier]; [failures writeToFile:file atomically:YES];
 }
+// TrollStore's helper, if TrollStore is on this phone.
+static NSString *trollStoreHelper() {
+    for (NSString *uuid in [NSFileManager.defaultManager contentsOfDirectoryAtPath:kApps error:nil]) @autoreleasepool {
+        NSString *app = [[kApps stringByAppendingPathComponent:uuid] stringByAppendingPathComponent:@"TrollStore.app"], *helper = [app stringByAppendingPathComponent:@"trollstorehelper"];
+        if (!access(helper.fileSystemRepresentation, X_OK) && [text(infoOf(app)[@"CFBundleIdentifier"]) isEqual:@"com.opa334.TrollStore"]) return helper;
+    }
+    return nil;
+}
+static NSString *const kDownloads = [kWork stringByAppendingPathComponent:@"encore-downloads"];
+// Installs the IPA that the control app put into kDownloads, named after the app. iOS's own installer takes one that is not from the App Store only with
+// AppSync Unified. TrollStore needs nothing else, and SpringBoard does not check the signature of its apps. The helper has to run as root. The control
+// app has marked the app (waitingMark), so the pass that follows signs and patches it like one that iOS installed.
+static void installWithTrollStore(NSString *identifier) {
+    NSString *helper = trollStoreHelper(), *ipa = [[kDownloads stringByAppendingPathComponent:identifier] stringByAppendingPathExtension:@"ipa"]; struct stat st;
+    if (!helper) fail(@"TrollStore is not installed");
+    if (lstat(ipa.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) fail(@"missing %@", ipa.lastPathComponent);
+    // "force": it replaces an app that something else installed. The user was asked about that.
+    const int status = run(@[helper, @"install", @"force", ipa]);
+    unlink(ipa.fileSystemRepresentation);
+    // It is installed with these too: 182 asks for Developer Mode, 184 found an extension that is still encrypted.
+    if (status && status != 182 && status != 184) fail(@"TrollStore did not install it (%d)", status);
+}
 // Returns the file it made, if it made one.
 static NSString *serve(NSString *identifier, NSString *action) {
+    if ([action isEqual:@"install"]) { installWithTrollStore(identifier); return nil; }
     if ([action isEqual:@"clean"]) return nil;
     if ([action isEqual:@"clear-logs"]) { clearLogs(); return nil; }
     App a = findApp(identifier); NSDictionary *record = recordOf(identifier);
@@ -2018,7 +2041,7 @@ static bool serveRequests() {
     for (NSString *identifier in requests()) @autoreleasepool {
         NSString *action = requestFor(identifier);
         remove([kChoices stringByAppendingPathComponent:identifier]);       // first, so that a request that ends badly is not repeated
-        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant"] containsObject:action]) continue;
+        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant", @"install"] containsObject:action]) continue;
         say(@"%@: asked for: %@", identifier, action);
         NSString *error = @"", *file = nil; any = true;
         try { file = serve(identifier, action); } catch (const Stopped &) { publishNow(); continue; } catch (const std::exception &e) { error = @(e.what()) ?: @"unknown error"; say(@"%@: %@", identifier, error); }

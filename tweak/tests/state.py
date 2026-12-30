@@ -406,6 +406,34 @@ def already(phone):
     assert told(phone)[1] == ['a', 'c'] and told(phone)[0]['b'] == 'restored', told(phone)
 
 
+def trollstore(phone):
+    """The control app has an IPA for TrollStore's helper. This one says what it was asked for and ends with what is in the file."""
+    downloads, answers = phone.choices.parent / 'encore-downloads', phone.state / 'result.plist'
+    def ask(content):
+        downloads.mkdir(exist_ok=True); phone.choices.mkdir(exist_ok=True)
+        if content is not None: (downloads / 'com.example.a.ipa').write_text(content)
+        (phone.choices / 'com.example.a').write_text('install')
+        whole(phone, 'an IPA')
+        said = plistlib.loads(answers.read_bytes())['com.example.a']
+        assert said['action'] == 'install' and not list(phone.choices.iterdir()), said
+        return said['error']
+
+    assert ask('0') == 'TrollStore is not installed'
+    fake = phone.app('F', program=False)            # named like it, but another app
+    (fake / 'trollstorehelper').write_text('#!/bin/sh\nexit 0\n'); (fake / 'trollstorehelper').chmod(0o755)
+    fake.rename(fake.with_name('TrollStore.app'))
+    assert ask('0') == 'TrollStore is not installed'
+    store = phone.app('T', program=False, identifier='com.opa334.TrollStore', minimum='14.0'); store = store.rename(store.with_name('TrollStore.app'))
+    (store / 'trollstorehelper').write_text('#!/bin/sh\necho "$@" > "%s"\nexit $(cat "$3")\n' % (phone.root / 'asked')); (store / 'trollstorehelper').chmod(0o755)
+    ipa = downloads / 'com.example.a.ipa'
+    for status, error in ('0', ''), ('182', ''), ('184', ''), ('173', 'TrollStore did not install it (173)'):
+        assert ask(status) == error, (status, error)
+        assert (phone.root / 'asked').read_text() == 'install force %s\n' % ipa and not ipa.exists()
+    assert ask(None) == 'missing com.example.a.ipa'
+    ipa.symlink_to(store / 'Info.plist')
+    assert ask(None) == 'missing com.example.a.ipa'
+
+
 def picked(phone):
     """An app that runs here is updated to a version for a newer iOS once that is asked for, and patched when that version is there, not before."""
     phone.more = {'ENCORE_TEST_IOS': '16.7' if phone.system == '16' else '17.3'}
@@ -466,7 +494,7 @@ def shared(phone):
 
 
 def main():
-    cases = [(c, '16') for c in (already, picked, upgraded, shared, stopped, anyway, libraries, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, upgraded, nowhere, late, arrival, anyway, stopped)]
+    cases = [(c, '16') for c in (already, picked, trollstore, upgraded, shared, stopped, anyway, libraries, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, upgraded, nowhere, late, arrival, anyway, stopped)]
     cases += [(c, '15.6') for c in (isolated, allApps, exportBlocked)]
 
     def one(case):

@@ -14,6 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = '''
 #import "Install.h"
+NSString *EncoreAsk(NSString *identifier, NSString *action) { return nil; }        // in EncoreLite.m
+NSString *EncoreStateFile(NSString *name) { return name; }
 int main(int argc, char **argv) { @autoreleasepool {
     for (int i = 1; i < argc; i++) @autoreleasepool {
         NSString *error = nil; NSDictionary *app = EncoreReadIPA(@(argv[i]), &error);

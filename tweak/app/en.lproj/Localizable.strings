@@ -199,6 +199,10 @@
 "install.unsupported" = "This iOS version has no installer Encore Lite knows.";
 "install.progress" = "Installing… %d%%";
 "install.failed" = "iOS did not install the app: %@";
+"install.trollstore" = "Installing with TrollStore…";
+"install.trollstoreFailed" = "TrollStore did not install the app: %@";
+"install.trollstoreTimeout" = "TrollStore is taking too long to install the app. Export the logs to see why.";
+"install.needs" = "An app that is not from the App Store needs TrollStore or AppSync Unified to be installed.";
 "install.unknown" = "unknown error";
 "install.patchError" = "The app is installed but could not be made ready: %@";
 "install.timeout" = "The app is installed, but preparing it is taking too long. Export the logs to see why.";

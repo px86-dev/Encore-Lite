@@ -61,6 +61,7 @@ static inline NSString *ELReason(NSString *reason) {
             @"cannot keep ": @"无法备份 ",
             @"cannot sign ": @"无法签名 ",
             @"missing ": @"缺少 ",
+            @"TrollStore did not install it (": @"TrollStore 未能安装 (",
             @"no App Store files kept for ": @"未保留以下 App 的原始文件：",
         };
         suffixes = @{
