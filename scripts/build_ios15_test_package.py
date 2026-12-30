@@ -93,9 +93,8 @@ def main():
     control = (
         'Package: dev.px86.encore-lite\nName: Encore Lite\nVersion: %s\nArchitecture: iphoneos-arm64e\n'
         'Section: Tweaks\nMaintainer: px86 <68357832+px86-dev@users.noreply.github.com>\nAuthor: px86\n'
-        'Depends: firmware (>= 15.0), firmware (<< 16.0), ellekit (>= 1.2),'
-        ' ai.akemi.appsyncunified | xyz.cypwn.appsyncunified | net.angelxwind.appsyncunified | com.dao.appsyncunified,'
-        ' ldid, launchctl\n'
+        'Depends: firmware (>= 15.0), firmware (<< 16.0), ellekit (>= 1.2), ldid, launchctl\n'
+        'Recommends: ai.akemi.appsyncunified | xyz.cypwn.appsyncunified | net.angelxwind.appsyncunified | com.dao.appsyncunified\n'
         'Conflicts: dev.px86.encore-lite17\n'
         'Description: Run App Store apps that need a newer iOS, up to iOS 18 (iOS 15 RootHide test build).\n'
         ' Not a release build.\n'

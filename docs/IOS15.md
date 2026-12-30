@@ -10,7 +10,7 @@ Encore Lite is one package. On iOS 15.0 to 15.8, with a rootful (`iphoneos-arm`)
 
 The hooks, the patcher and the control app are the same files for all of them. An app gets the library embedded on every jailbreak, also on a rootful one.
 
-It needs ElleKit 1.2 or later, AppSync Unified, `ldid` and `launchctl`. SpringBoard has to be restarted once after AppSync Unified is installed, or it refuses adapted apps because of their signature.
+It needs ElleKit 1.2 or later, `ldid` and `launchctl`. AppSync Unified is recommended, not needed ([TWEAK.md](TWEAK.md)).
 
 Not there on iOS 15: exporting an IPA, and the higher memory limit for widgets.
 

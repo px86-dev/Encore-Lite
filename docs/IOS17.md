@@ -12,7 +12,7 @@ version. Inside there are two halves, and the phone picks its own as it runs ([S
 
 The hooks, the patcher and the control app are the same files for both. The rootful package has no half for iOS 17 and refuses to install there.
 
-It needs ElleKit 1.2 or later, AppSync Unified, ldid and launchctl. SpringBoard has to be restarted once after AppSync Unified is installed.
+It needs ElleKit 1.2 or later, ldid and launchctl. AppSync Unified is recommended, not needed ([TWEAK.md](TWEAK.md)).
 It takes the place of `dev.px86.encore-lite17`, the package there was for iOS 17 alone.
 
 ## Tested
