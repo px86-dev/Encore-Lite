@@ -108,3 +108,4 @@ _$s11Compression9AlgorithmOSHAAMc
 _$s11Compression9AlgorithmOSQAAMc
 _$s11Compression9AlgorithmOSYAAMc
 _$s11Compression9AlgorithmOs12CaseIterableAAMc
+_swift_getExistentialTypeMetadata

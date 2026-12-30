@@ -867,6 +867,17 @@ static const void *enc_existential(size_t constraint, const void *superclass, si
     return enc_orig_existential(constraint, superclass, count, protocols);
 }
 
+// Exported so the TrollStore pipeline can statically redirect an app's own
+// import of swift_getExistentialTypeMetadata here when no hook library is
+// available (non-jailbroken). The hook above covers system-internal callers.
+const void *swift_getExistentialTypeMetadata(size_t constraint, const void *superclass,
+                                             size_t count, const uintptr_t *protocols) {
+    if (!enc_orig_existential)
+        enc_orig_existential = (const void *(*)(size_t, const void *, size_t, const uintptr_t *))
+            old_sym("swift_getExistentialTypeMetadata");
+    return enc_existential(constraint, superclass, count, protocols);
+}
+
 // Apps built with -disable-reflection-names have field records without a name. iOS 16's reflection hands that on as a
 // null pointer, and _forEachField (ObservableObject.objectWillChange, for one) unwraps it. Swift 6 treats it as "".
 static const void *(*enc_orig_child_metadata)(const void *, intptr_t, const char **);
