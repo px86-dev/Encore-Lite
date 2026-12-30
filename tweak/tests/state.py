@@ -271,7 +271,7 @@ def isolated(phone):
     whole(phone, 'iOS 15 first')
     assert phone.listed() == {FIXTURE, 'com.example.encrypted', 'com.example.unrelated'}, phone.listed()
     now = plistlib.loads(state.read_bytes())            # all three programs were built for iOS 15: nothing more to do for them
-    assert sorted(now.pop('settled')) == sorted(map(str, (fixture, encrypted, unrelated))) and now == {'left': [], 'waits': [], 'failed': {}}, now
+    assert sorted(now.pop('settled')) == sorted(map(str, (fixture, encrypted, unrelated))) and now == {'left': [], 'waits': [], 'signed': [], 'failed': {}}, now
     assert all(snapshot(p) == before[p] for p in before), 'iOS 15 changed an unrelated app'
     quiet(phone, 'iOS 15 after unrelated apps')
 

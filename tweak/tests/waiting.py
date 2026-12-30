@@ -10,6 +10,7 @@ LAUNCH = Path(__file__).resolve().parents[1] / 'launch'
 MAIN = '''#import "Waiting.h"
 int main(int c, char **v) {
     @autoreleasepool {
+        if (!strcmp(v[2], "signed")) { for (int i = 3; i < c; i++) puts(encoreSigned(@(v[i]), @(v[1])) ? "1" : "0"); return 0; }
         uint32_t host = ELVersionNumber(@"16.3.1");
         for (int i = 3; i < c; i++) {
             BOOL waits = encoreWaitsOn(@(v[i]), @(v[1]), @(v[2]), host);
@@ -73,5 +74,11 @@ with tempfile.TemporaryDirectory() as folder:
     (work / 'bad.plist').write_text('x')
     for name in ('none.plist', 'bad.plist'):        # without a list nobody is held back
         bad += [name] if '1' in answers(work / name) else []
-    print('%d cases, wrong: %s' % (len(cases) + 2, bad or 'none'))
+    ours = str(root / 'c/App.app')
+    state.write_bytes(plistlib.dumps({'signed': [5, ours, str(work / 'App.app')]}))
+    asked = {ours: 1, ours.removeprefix('/private'): 1, str(root / 'n/App.app'): 0, str(work / 'App.app'): 0}       # listed or not, and one that is no app of the user's
+    for file, wanted in (state, list(asked.values())), (work / 'none.plist', [0] * 4), (work / 'bad.plist', [0] * 4):
+        said = subprocess.run([work / 'waits', file, 'signed', *asked], capture_output=True, text=True, check=True).stdout.split()
+        bad += [] if [int(x) for x in said] == wanted else ['signed: %s %s' % (file.name, said)]
+    print('%d cases, wrong: %s' % (len(cases) + 5, bad or 'none'))
     raise SystemExit(bool(bad))

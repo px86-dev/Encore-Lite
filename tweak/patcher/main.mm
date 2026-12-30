@@ -1721,25 +1721,26 @@ static void report() {
     tell(@"status.plist", out);
 }
 
-// Tells EncoreStore which apps need nothing more ("settled"), and EncoreLaunch which ones not to hold back, although they are as the App Store delivered them: those the user restored, and
-// those that failed `tries` times, with the reason. Paths, because an update of an app has another one and is new again.
-// Also those that were here already (look). And tells EncoreInstaller which apps are patched by themselves ("patched"): only for those does the App
+// Tells EncoreStore which apps need nothing more ("settled"), and EncoreLaunch which ones have our signature ("signed") and which ones not to hold back,
+// although they are as the App Store delivered them: those the user restored, and those that failed `tries` times, with the reason.
+// Paths, because an update of an app has another one and is new again. Also those that were here already (look). And tells EncoreInstaller which apps are patched by themselves ("patched"): only for those does the App
 // Store get to see a newer iOS when it looks for updates.
 static void publish(const std::vector<App> &apps, NSArray *skipped, NSDictionary *failures, int tries) {
     NSDictionary *here = hereAlready(); NSMutableArray *patched = [NSMutableArray array];
-    NSMutableArray *left = [NSMutableArray array], *waits = [NSMutableArray array], *settled = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
+    NSMutableArray *left = [NSMutableArray array], *waits = [NSMutableArray array], *settled = [NSMutableArray array], *resigned = [NSMutableArray array]; NSMutableDictionary *failed = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
     for (auto &a : apps) {
         names[a.identifier] = a.name;
         if (a.hidden) [waits addObject:a.path];
         const Condition condition = conditionOf(a);             // unreadable: it is still arriving
         if (!a.waits && condition != Unreadable && (!a.needsNewer || condition != Store)) [settled addObject:a.path];
+        if (NSDictionary *record = condition == Patched ? recordOf(a.identifier) : nil; record && describes(record, a)) [resigned addObject:a.path];
         NSDictionary *failure = failures[a.identifier]; const bool ours = byItself(a, here);
         if (ours && ![skipped containsObject:a.identifier]) [patched addObject:a.identifier];
         if ([skipped containsObject:a.identifier]) [left addObject:a.path];
         else if ([failure[@"build"] isEqual:buildOf(a)] && [failure[@"tries"] intValue] >= tries) { [left addObject:a.path]; failed[a.path] = text(failure[@"reason"]); }
         else if (!ours && (a.needsNewer || a.decrypted)) [left addObject:a.path];
     }
-    [@{@"left": left, @"failed": failed, @"waits": waits, @"settled": [settled arrayByAddingObjectsFromArray:left]} writeToFile:kLaunchState atomically:YES];
+    [@{@"left": left, @"failed": failed, @"waits": waits, @"signed": resigned, @"settled": [settled arrayByAddingObjectsFromArray:left]} writeToFile:kLaunchState atomically:YES];
     chmod(kLaunchState.fileSystemRepresentation, 0644);
     notify_post("dev.px86.encore-lite.waiting");           // EncoreLaunch: which icons show the ring
     if (![[NSArray arrayWithContentsOfFile:kPatchedList] isEqual:patched]) {

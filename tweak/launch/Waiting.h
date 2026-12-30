@@ -66,6 +66,15 @@ static NSString *encoreFailure(NSString *app, NSString *state, uint32_t host) {
     return nil;
 }
 
+// Did encore-patch sign this copy of the app? Its file says so ("signed", also paths), not the app: anything can load a library with our name.
+static inline BOOL encoreSigned(NSString *app, NSString *state) {
+    NSArray *all = [NSDictionary dictionaryWithContentsOfFile:state][@"signed"];
+    if (![app containsString:@"/containers/Bundle/Application/"] || ![all isKindOfClass:NSArray.class]) return NO;
+    NSString *(^plain)(NSString *) = ^(NSString *path) { return [path hasPrefix:@"/private/"] ? [path substringFromIndex:8] : path; };
+    for (NSString *path in all) if ([path isKindOfClass:NSString.class] && [plain(path) isEqual:plain(app)]) return YES;
+    return NO;
+}
+
 static BOOL encoreWaitsOn(NSString *app, NSString *state, NSString *marks, uint32_t host) {
     if (![app containsString:@"/containers/Bundle/Application/"]) return NO;
     NSDictionary *said = [NSDictionary dictionaryWithContentsOfFile:state];

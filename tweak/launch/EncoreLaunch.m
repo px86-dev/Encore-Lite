@@ -227,10 +227,26 @@ static void watchWithoutHooks(int pid, int looks) {
     } else if (looks > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ watchWithoutHooks(pid, looks - 1); });
 }
 
+// ---- signatures ----
+
+// SpringBoard opens an app only if iOS trusts its signature, and a patched app has one that was made on the phone. AppSync Unified has every app
+// trusted. This does it for those that encore-patch signed, so they open without AppSync Unified too. The kernel checks all the same.
+static void hookTrust(void) {
+    enum { Trusted = 8 };                   // what iOS 14 and later say of an app from the App Store
+    const char *name = "trustStateForApplication:"; SEL s = sel_registerName(name);
+    __block IMP old = NULL;
+    old = hook("FBSSignatureValidationService", name, "Q@:@", ^unsigned long long(id self, id application) {
+        const unsigned long long state = ((unsigned long long (*)(id, SEL, id))old)(self, s, application);
+        NSURL *url = state == Trusted ? nil : get(application, "bundleURL");
+        return [url isKindOfClass:NSURL.class] && encoreSigned(url.path, ENCORE_LAUNCH_STATE) ? Trusted : state;
+    });
+}
+
 __attribute__((constructor)) static void start(void) {
     @autoreleasepool {
         if (!ELCapabilityEnabled(ELCapLaunchGating)) return;
         hookIcons();
+        hookTrust();
         static int notices;
         notify_register_dispatch("dev.px86.encore-lite.no-hooks", &notices, dispatch_get_main_queue(), ^(int token) {
             uint64_t pid = 0;
