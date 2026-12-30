@@ -199,7 +199,13 @@ static bool in_section(uintptr_t address) {
 // Whether `address` is in code that chooses between SwiftUI's types of iOS 26 for tag(_:) and task(name:) and those before. In a program built for iOS 26
 // the choice is compiled away where such a view is made, but the function that tells its type asks all the same. Told the truth, it named the older type, with
 // another layout, for a value of the newer one: AFM Sandbox ended, and tabs and pickers read their tags from the wrong place. The library has the newer ones.
-extern const char tagType __asm__("_$s7SwiftUI24_TagTraitWritingModifierVMa"), taskType __asm__("_$s7SwiftUI14_TaskModifier2VMa"), taskValueType __asm__("_$s7SwiftUI19_TaskValueModifier2VMa");
+typedef struct { const void *value; size_t state; } encore_md_resp;
+typedef struct { uintptr_t word[4]; } encore_tag_lookup;
+extern __attribute__((swiftcall)) encore_md_resp encore_tag_modifier_md(size_t request, const void *tag_type, const void *hashable_wt)
+    __asm__("_$s7SwiftUI24_TagTraitWritingModifierVMa");
+extern const char tagModifierViewMc __asm__("_$s7SwiftUI24_TagTraitWritingModifierVyxGAA04ViewF0AAMc");
+extern const char taskType __asm__("_$s7SwiftUI14_TaskModifier2VMa"), taskValueType __asm__("_$s7SwiftUI19_TaskValueModifier2VMa");
+static uint32_t built_for(uintptr_t address);
 static bool in_newer_type(uintptr_t address) {
     enum { FAR = 1024 };
     image_ranges r;
@@ -213,9 +219,131 @@ static bool in_newer_type(uintptr_t address) {
         const uintptr_t slot = page_of(stub[0], (uintptr_t)stub) + ((stub[1] >> 10 & 0xFFF) << 3);
         if (!in_data(&r, slot, 8)) continue;
         const void *function = *(const void *const *)slot;
-        if (function == &tagType || function == &taskType || function == &taskValueType) return true;
+        if (function == (const void *)&encore_tag_modifier_md || function == &taskType || function == &taskValueType) return true;
     }
     return false;
+}
+
+// Classify a SwiftUI View.tag(_:includeOptional:) emitted runtime-available accessor in an iOS 26+ binary:
+// 0 = not a tag accessor, 1 = underlying type metadata, 2 = View conformance.
+static int classify_tag_accessor(uintptr_t address) {
+    enum { FAR = 1024 };
+    image_ranges r;
+    if ((address & 3) || built_for(address) < 0x1A0000 || !ranges_of(address, &r)) return 0;
+    static const void *legacyTag; static dispatch_once_t once;
+    dispatch_once(&once, ^{ legacyTag = dlsym(RTLD_DEFAULT, "$s7SwiftUI16TagValueTraitKeyVMa"); });
+    if (!legacyTag) return 0;
+    const uint32_t *first = (const uint32_t *)r.code, *last = (const uint32_t *)r.codeEnd, *at = (const uint32_t *)address, *from = at;
+    bool newer = false, older = false, conf = false;
+    uintptr_t pages[32] = {0};
+    while (from > first && at - from < FAR && !(begins(*from) && leaves(from[-1]))) from--;
+    for (const uint32_t *p = from; p < last && p - at < FAR && !(p > at && begins(*p) && leaves(p[-1])); p++) {
+        const uint32_t insn = *p;
+        if ((insn & 0x9F000000) == 0x90000000) {
+            pages[insn & 31] = page_of(insn, (uintptr_t)p);
+        } else if ((insn & 0xFFC00000) == 0xF9400000) {
+            const uint32_t rn = insn >> 5 & 31;
+            if (pages[rn]) {
+                const uintptr_t slot = pages[rn] + ((insn >> 10 & 0xFFF) << 3);
+                if (!(slot & 7) && in_data(&r, slot, 8) && *(const void *const *)slot == &tagModifierViewMc) conf = true;
+            }
+            pages[insn & 31] = 0;
+        } else if (calls(insn)) {
+            const uint32_t *stub = called(p);
+            if (!in_text(&r, (uintptr_t)stub) || (stub[0] & 0x9F00001F) != 0x90000010 || (stub[1] & 0xFFC003FF) != 0xF9400210) continue;
+            const uintptr_t slot = page_of(stub[0], (uintptr_t)stub) + ((stub[1] >> 10 & 0xFFF) << 3);
+            if (!in_data(&r, slot, 8)) continue;
+            const void *function = *(const void *const *)slot;
+            newer |= function == (const void *)&encore_tag_modifier_md;
+            older |= function == legacyTag;
+        }
+    }
+    return (newer && older) ? (conf ? 2 : 1) : 0;
+}
+
+// Intercept Swift's 0x09 AccessorFunctionReference in swift_getTypeByMangledName (called by both
+// swift_getOpaqueTypeMetadata and swift_getOpaqueTypeConformance) for iOS 26+ binaries' emitted
+// View.tag(_:includeOptional:)QOMQ accessors. This covers binaries that statically link a custom
+// compiler-rt version check (e.g. sysctlbyname("kern.osproductversion") in Google Antigravity)
+// instead of importing __availability_version_check or ___isPlatformVersionAtLeast.
+__attribute__((visibility("hidden")))
+int encore_resolve_tag_opaque(const char *name, size_t len, const void *const *args, encore_tag_lookup *result) {
+    if (!name || !args || len < 5) return 0;
+    const unsigned char first = (unsigned char)name[0];
+    if (first != 0xff && first != 0x09) return 0;
+    size_t k = 0;
+    while (k < len && (unsigned char)name[k] == 0xff) k++;
+    if (k + 5 != len || (unsigned char)name[k] != 0x09) return 0;
+    int32_t offset = 0;
+    memcpy(&offset, name + k + 1, sizeof offset);
+    const uintptr_t fn = (uintptr_t)(name + k + 1) + (intptr_t)offset;
+    if (!fn || (fn & 3)) return 0;
+    // Lock-free open-addressing cache keyed by accessor address; low 2 bits:
+    // 0 = empty, 1 = non-tag, 2 = metadata, 3 = conformance.
+    enum { TAG_CACHE_SIZE = 4096, TAG_CACHE_MASK = TAG_CACHE_SIZE - 1, TAG_CACHE_PROBE = 16 };
+    static _Atomic uintptr_t tag_known[TAG_CACHE_SIZE];
+    const uint32_t start = ((uint32_t)(fn >> 2) * 2654435761u) & TAG_CACHE_MASK;
+    int kind = -1;
+    uint32_t empty_idx = TAG_CACHE_SIZE;
+    for (uint32_t step = 0; step < TAG_CACHE_PROBE; step++) {
+        const uint32_t idx = (start + step) & TAG_CACHE_MASK;
+        const uintptr_t seen = atomic_load_explicit(&tag_known[idx], memory_order_relaxed);
+        if (seen == 0) {
+            empty_idx = idx;
+            break;
+        }
+        if ((seen & ~(uintptr_t)3) == fn) {
+            kind = (int)(seen & 3) - 1;
+            break;
+        }
+    }
+    if (kind < 0) {
+        kind = classify_tag_accessor(fn);
+        const uintptr_t val = fn | (uintptr_t)(kind + 1);
+        if (empty_idx < TAG_CACHE_SIZE) {
+            uintptr_t expected = 0;
+            if (!atomic_compare_exchange_strong_explicit(&tag_known[empty_idx], &expected, val,
+                                                         memory_order_relaxed, memory_order_relaxed)) {
+                for (uint32_t step = 0; step < TAG_CACHE_PROBE; step++) {
+                    const uint32_t idx = (start + step) & TAG_CACHE_MASK;
+                    expected = 0;
+                    if (atomic_compare_exchange_strong_explicit(&tag_known[idx], &expected, val,
+                                                                 memory_order_relaxed, memory_order_relaxed)) break;
+                    if ((expected & ~(uintptr_t)3) == fn) break;
+                }
+            }
+        } else {
+            atomic_store_explicit(&tag_known[start], val, memory_order_relaxed);
+        }
+    }
+    if (!kind) return 0;
+
+    typedef encore_md_resp (*mc_md_fn)(size_t, const void *, const void *);
+    typedef const void *(*get_wt_fn)(const void *, const void *, const void *const *);
+    static mc_md_fn modified_content_md;
+    static const void *modified_content_view_mc;
+    static get_wt_fn get_witness_table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        modified_content_md = (mc_md_fn)dlsym(RTLD_DEFAULT, "$s7SwiftUI15ModifiedContentVMa");
+        modified_content_view_mc = dlsym(RTLD_DEFAULT, "$s7SwiftUI15ModifiedContentVyxq_GAA4ViewA2aERzAA0E8ModifierR_rlMc");
+        get_witness_table = (get_wt_fn)dlsym(RTLD_DEFAULT, "swift_getWitnessTable");
+    });
+    if (!modified_content_md) return 0;
+    if (kind == 1) {
+        encore_md_resp mod = encore_tag_modifier_md(0xff, args[1], args[3]);
+        encore_md_resp mc = modified_content_md(0, args[0], mod.value);
+        *result = (encore_tag_lookup){{(uintptr_t)mc.value, mc.state, 0, 0}};
+        return 1;
+    }
+    if (!modified_content_view_mc || !get_witness_table) return 0;
+    encore_md_resp mod = encore_tag_modifier_md(0xff, args[1], args[3]);
+    encore_md_resp mc = modified_content_md(0xff, args[0], mod.value);
+    const void *modWT = get_witness_table(&tagModifierViewMc, mod.value, NULL);
+    const void *conds[2] = { args[2], modWT };
+    const void *mcWT = get_witness_table(modified_content_view_mc, mc.value, conds);
+    *result = (encore_tag_lookup){{(uintptr_t)mcWT, 0, 0, 0}};
+    return 1;
 }
 #else
 static bool in_section(uintptr_t address) { (void)address; return false; }

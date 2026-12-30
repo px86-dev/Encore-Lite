@@ -819,6 +819,11 @@ static void enc_note_failed_name(const char *name, size_t len, int translated) {
 // by scripts/modern/swiftrt/proto/lookup.cpp, which replaces this weak default
 // in builds that include it.
 __attribute__((weak, visibility("hidden")))
+int encore_resolve_tag_opaque(const char *name, size_t len, const void *const *args, enc_type_lookup *result) {
+    return 0;
+}
+
+__attribute__((weak, visibility("hidden")))
 int encore_resolve_type_name(size_t request, const char *name, size_t len, const void *const *args,
                              const void *substitution, int system_failed, enc_type_lookup *result) {
     return 0;
@@ -827,6 +832,7 @@ int encore_resolve_type_name(size_t request, const char *name, size_t len, const
 static enc_type_lookup enc_hook_type_by_name(size_t request, const char *name, size_t len, const void *const *args,
                                              const void *substitution, const void *witnesses) {
     enc_type_lookup result;
+    if (encore_resolve_tag_opaque(name, len, args, &result)) return result;
     // Without hooks nothing corrects what iOS makes of the synthetic protocol (enc_existential): a value with room for a witness table that is not there, and all
     // that comes behind it in a tuple is read from the wrong place (Waze and Uber on RootHide). The library's own reader knows such protocols.
     if (!enc_orig_existential && enc_has_objc_protocol_ref(name, len) && !enc_has_missing_type_ref(name, len) &&
