@@ -3,11 +3,12 @@
 // Loaded into installd and its helpers, where the installer compares an app's minimum version with the system's, and
 // into appstored, where the App Store tells Apple which version to send. Apps from Apple are left alone. Also loaded into
 // the App Store and TestFlight for their local compatibility checks.
-// Create /private/var/tmp/encore-installer.off to get the system's own behaviour back.
+// Create /private/var/tmp/encore-installer.off (on RootHide in its own folder: Places.h) to get the system's own behaviour back.
 #import "../AppleApps.h"
 #import "../DecryptDayMode.h"
 #import "../Capabilities.h"
 #import "../PatchedApps.h"
+#import "../Places.h"
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -23,7 +24,7 @@
 // encrypted builds download natively instead of only through decrypt.day.
 static NSString *const kVersion = @"27.2", *const kBuild = @"24B156";
 
-static BOOL enabled(void) { return access("/private/var/tmp/encore-installer.off", F_OK) != 0; }
+static BOOL enabled(void) { return access(EL_OFF_FILE.fileSystemRepresentation, F_OK) != 0; }
 
 // The spoof is on when compatibility is on, or when decrypt.day is on so the store offers the newer apps it provides. Since
 // iOS 26/27 apps are now decrypted on-device too, a single reported version (kVersion) covers every case: the store offers

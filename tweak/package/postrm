@@ -6,6 +6,10 @@ remove)
     for name in installd appstored AppStore TestFlight $more installcoordinationd com.apple.MobileInstallationHelperService; do
         killall -9 "$name" 2>/dev/null
     done
+    # What its parts shared (Places.h). In a RootHide shell this is the folder of the jailbreak.
+    rm -rf /private/var/tmp/encore-installer.off /private/var/tmp/encore-decryptday.on /private/var/tmp/encore-decrypt.log \
+        /private/var/tmp/encore-launch.plist /private/var/tmp/encore-decrypted /private/var/tmp/encore-choices /private/var/tmp/encore-exports \
+        /private/var/tmp/encore-downloads /private/var/tmp/encore-patch-*
     uicache -a 2>/dev/null ;;
 purge)
     rm -rf @STATE@ @ROOT@/var/lib/encore-lite ;;

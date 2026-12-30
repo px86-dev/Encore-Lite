@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import "../AppleApps.h"
 #import "../Capabilities.h"
+#import "../Places.h"
 #import "../../shims/common/SystemVersion.h"
 #include <fcntl.h>
 #include <string.h>
@@ -9,8 +10,8 @@
 
 // Written by encore-patch (publish in patcher/main.mm): the paths of the apps it will not adapt now, because the user restored them
 // or adapting them failed ("left"), and why it failed ("failed"). Without the file nothing is held back.
-#define ENCORE_LAUNCH_STATE @"/private/var/tmp/encore-launch.plist"
-#define ENCORE_LAUNCH_MARKS @"/private/var/tmp/encore-decrypted"
+#define ENCORE_LAUNCH_STATE EL_LAUNCH_STATE
+#define ENCORE_LAUNCH_MARKS EL_MARKS
 
 // Is the program as the App Store delivered it? encore-patch replaces it last, so this also tells when it has finished.
 // `built`: the iOS it was built for, as 0x00MMmmpp, or 0. `patched`: it loads Encore's rewritten library.

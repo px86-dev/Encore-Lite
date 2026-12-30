@@ -15,6 +15,7 @@
 #import "../DecryptDayMode.h"
 #import "../Capabilities.h"
 #import "../PatchedApps.h"
+#import "../Places.h"
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
@@ -33,10 +34,10 @@
 #include <objc/message.h>
 
 
-static NSString *const kOffFile = @"/private/var/tmp/encore-installer.off";
-static NSString *const kExports = @"/private/var/tmp/encore-exports";       // exportApp in patcher/main.mm
+#define kOffFile EL_OFF_FILE
+#define kExports EL_EXPORTS
 static NSString *const kCrashes = @"/private/var/mobile/Library/Logs/CrashReporter";
-static NSString *const kChoices = @"/private/var/tmp/encore-choices";       // read by serveRequests in patcher/main.mm
+#define kChoices EL_CHOICES
 
 // ---- places -----------------------------------------------------------------
 
@@ -386,7 +387,7 @@ static NSURL *exportLogs(void) {
     };
     for (NSString *path in logFiles()) add(path, @"logs");
     [summary appendString:stateAccess()];
-    add(@"/private/var/tmp/encore-launch.plist", @"state");
+    add(EL_LAUNCH_STATE, @"state");
     add(stateFile(@"decrypting.log"), @"logs");
     for (NSString *name in @[@"status.plist", @"working.plist", @"result.plist", @"failures.plist", @"skip.plist"]) add(stateFile(name), @"state");
     NSData *failed = failedInstalls();
@@ -552,7 +553,8 @@ static NSString *readable(NSString *line) {
 
 // ---- stored files -----------------------------------------------------------
 
-static NSString *const kTemporary = @"/private/var/tmp", *const kClean = @"temporary-files";
+#define kTemporary ELSharedFolder()
+static NSString *const kClean = @"temporary-files";
 static NSString *sizeText(unsigned long long bytes) { return [NSByteCountFormatter stringFromByteCount:(long long)bytes countStyle:NSByteCountFormatterCountStyleFile]; }
 
 @interface StoredController : UITableViewController
@@ -1380,7 +1382,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     [self reload];
     [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:[_sections indexOfObject:@(SectionApps)]] atScrollPosition:UITableViewScrollPositionTop animated:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *const folder = @"/private/var/tmp/encore-downloads", *copy = [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".ipa"]];
+        NSString *const folder = EL_DOWNLOADS, *copy = [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".ipa"]];
         NSFileManager *fm = NSFileManager.defaultManager;
         [fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
         const BOOL scoped = [file startAccessingSecurityScopedResource];
@@ -1777,8 +1779,9 @@ static NSString *const kClear = @"logs";    // a request without an app
 // What encore-patch made for this app, if it is still there. It removes such files after a day.
 - (NSString *)exportedFile:(NSString *)identifier {
     NSDictionary *result = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"result.plist")][identifier];
-    NSString *file = [result isKindOfClass:NSDictionary.class] && [result[@"action"] isEqual:@"export"] ? text(result[@"file"]) : @"";
-    return [file.stringByDeletingLastPathComponent isEqual:kExports] && !access(file.fileSystemRepresentation, R_OK) ? file : nil;
+    NSString *name = [result isKindOfClass:NSDictionary.class] && [result[@"action"] isEqual:@"export"] ? text(result[@"file"]).lastPathComponent : @"";
+    NSString *file = [kExports stringByAppendingPathComponent:name];        // by its name: encore-patch may write the way to the folder differently
+    return name.length && !access(file.fileSystemRepresentation, R_OK) ? file : nil;
 }
 - (void)offerExports {
     if (_part != TabApps || !self.view.window || self.presentedViewController || self.tabBarController.presentedViewController) return;
