@@ -116,12 +116,13 @@ extension UIHostingConfiguration where Background == EmptyView {
         guard size.width > 0, size.height > 0, size.width < 20000, size.height < 20000 else { return nil }
         // It is only drawn in a window; this one is outside of the screen.
         let window = UIWindow(frame: CGRect(origin: CGPoint(x: -30000, y: 0), size: size))
-        window.rootViewController = host
+        // A root controller can trigger sheet layout against this offscreen frame.
+        window.addSubview(host.view)
         window.isHidden = false
         host.view.frame = CGRect(origin: .zero, size: size)
         host.view.backgroundColor = isOpaque ? .black : .clear
         host.view.layoutIfNeeded()
-        defer { window.isHidden = true; window.rootViewController = nil }
+        defer { window.isHidden = true; host.view.removeFromSuperview() }
         return body(size, host.view)
     }
     public var uiImage: UIImage? {
@@ -129,7 +130,9 @@ extension UIHostingConfiguration where Background == EmptyView {
             let format = UIGraphicsImageRendererFormat()
             (format.scale, format.opaque) = (scale, isOpaque)
             return UIGraphicsImageRenderer(size: size, format: format).image { context in
-                if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) { view.layer.render(in: context.cgContext) }
+                // Waiting for screen updates commits other windows too. If a view asks for
+                // an image while SwiftUI measures it, that can reenter the same layout.
+                view.layer.render(in: context.cgContext)
             }
         }
     }

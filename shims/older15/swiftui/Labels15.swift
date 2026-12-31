@@ -70,7 +70,13 @@ private struct EncoreLabeledContentBody: View {
 }
 extension View {
     nonisolated public func labeledContentStyle<S: EncoreSwiftUI16::LabeledContentStyle>(_ style: S) -> some View {
-        environment(\.encoreLabeledContentStyle) { AnyView(style.makeBody(configuration: $0)) }
+        // A style can forward to LabeledContent(configuration). Its body must see the next style.
+        transformEnvironment(\.encoreLabeledContentStyle) { current in
+            let inherited = current
+            current = { configuration in
+                AnyView(style.makeBody(configuration: configuration).environment(\.encoreLabeledContentStyle, inherited))
+            }
+        }
     }
 }
 
