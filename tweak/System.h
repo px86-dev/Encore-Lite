@@ -37,10 +37,18 @@ typedef struct {
 #include "ios15/system.h"
 #include "ios16/system.h"
 #include "ios17/system.h"
+#if defined(ENCORE_EXPERIMENTAL_IOS13) && ENCORE_EXPERIMENTAL_IOS13
+#include "ios13/system.h"
+#endif
 
 // NULL: an iOS that Encore Lite does not know, where nothing may be touched.
 static inline const ELSystem *ELSystemFor(NSOperatingSystemVersion v) {
-    const ELSystem *all[] = {&kSystem15, &kSystem16, &kSystem17};
+    const ELSystem *all[] = {
+#if defined(ENCORE_EXPERIMENTAL_IOS13) && ENCORE_EXPERIMENTAL_IOS13
+        &kSystem13,
+#endif
+        &kSystem15, &kSystem16, &kSystem17
+    };
     for (size_t i = 0; i < sizeof all / sizeof *all; i++)
         if (all[i]->major == v.majorVersion && v.minorVersion >= all[i]->oldestMinor && (all[i]->newestMinor < 0 || v.minorVersion <= all[i]->newestMinor)) return all[i];
     return NULL;

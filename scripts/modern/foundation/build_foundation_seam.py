@@ -41,7 +41,6 @@ UPSTREAM_TAG = 'swift-6.4.2-RELEASE'          # swiftlang 6.4.2.1.9 == iOS 27.2'
 UPSTREAM_DIR = Path(os.environ.get('FOUNDATION_CLONE', ROOT / 'build/modern/foundation/swift-foundation'))
 GENERATED = Path(os.environ.get('FOUNDATION_GEN', ROOT / 'build/modern/foundation/src'))
 MODULE = 'EncoreFoundationSeam'
-STRIP_EXT = '(extension in Foundation):'
 
 # Names that another EncoreModern16 object may define too (local/takeover/base/foundation_shim/fs.o defines String.data(using:...)):
 # the seam's implementation is exported as a *weak* definition so the link succeeds whichever is present (the strong one wins).
@@ -114,11 +113,11 @@ def swift_flags(sdk):
             for f in ('-Xfrontend', '-define-availability', '-Xfrontend', f'FoundationPreview {v}:macOS 15.0, iOS 18.0')]
 
 
-def norm(demangled):
-    return demangled.replace(STRIP_EXT, '')
+def norm(demangled, extension_module='Foundation'):
+    return demangled.replace(f'(extension in {extension_module}):', '')
 
 
-def make_aliases(obj, wanted):
+def make_aliases(obj, wanted, *, extension_module='Foundation'):
     """`.set` aliases Apple-name -> seam-name for wanted names the object does not define verbatim."""
     defined = set(nm_defined(obj))
     todo = sorted(w for w in wanted if w not in defined)
@@ -127,10 +126,10 @@ def make_aliases(obj, wanted):
     dem = demangle(list(defined) + todo)
     ours = {}
     for s in defined:
-        ours.setdefault(norm(dem[s]), []).append(s)
+        ours.setdefault(norm(dem[s], extension_module), []).append(s)
     lines, done, left = [], [], []
     for t in todo:
-        cands = ours.get(norm(dem[t]), [])
+        cands = ours.get(norm(dem[t], extension_module), [])
         # several of ours can demangle alike (e.g. outlined copies); prefer the one with the same length class
         if len(cands) == 1:
             lines.append(f'.globl {t}\n.set {t}, {cands[0]}\n')

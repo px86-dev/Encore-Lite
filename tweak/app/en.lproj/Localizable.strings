@@ -17,6 +17,8 @@
 "delete.all" = "Delete All";
 "error.operation" = "That did not work";
 "error.request" = "Could not ask encore-patch";
+"apps.experimental" = "Experimental iOS 13 build. App patching and installation are disabled.";
+"error.unsupported" = "This action is not supported on this iOS version.";
 "error.setting" = "Could not change this";
 "starting" = "Starting…";
 "store.compatibility" = "App Store compatibility";

@@ -4,10 +4,14 @@ Mach-O segments/sections, export tries, and the location/target of every pointer
 Used by relink27 to turn iOS 27 cache images into standalone dylibs for iOS 16."""
 import bisect
 import glob
+import mmap
 import os
 import struct
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:
+    np = None
 
 LC_SEGMENT_64 = 0x19
 LC_DYLD_EXPORTS_TRIE = 0x80000033
@@ -143,33 +147,75 @@ class Cache:
         self.files = []
         self.mm = {}
         self.maps = []        # (addr, size, file, fileoff, slide_info_off, slide_info_size)
+        self.legacy_mappings = False
         for f in files:
             with open(f, 'rb') as fh:
                 if fh.read(7) != b'dyld_v1':
                     continue
-            mm = np.memmap(f, dtype=np.uint8, mode='r')
+                if np is not None:
+                    mm = np.memmap(f, dtype=np.uint8, mode='r')
+                else:
+                    mm = mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ)
             self.mm[f] = mm
             self.files.append(f)
-            mso, msc = struct.unpack_from('<II', mm, 0x138)
+            size = len(mm)
+            if size < 0x18:
+                raise ValueError('Invalid shared cache mapping table')
+            mapping_off, mapping_cnt = struct.unpack_from('<II', mm, 0x10)
+            legacy = mapping_off < 0x140 or size < 0x140
+            if not legacy:
+                mso, msc = struct.unpack_from('<II', mm, 0x138)
+                if not msc:
+                    legacy = True
+            if legacy:
+                self.legacy_mappings = True
+                mso, msc, rec_size, fmt = mapping_off, mapping_cnt, 32, '<QQQII'
+                if mso < 0x18:
+                    raise ValueError('Invalid shared cache mapping table')
+            else:
+                rec_size, fmt = 56, '<QQQQQQII'
+                if mso < 0x140:
+                    raise ValueError('Invalid shared cache mapping table')
+            if mso + msc * rec_size > size:
+                raise ValueError('Invalid shared cache mapping table')
             for i in range(msc):
-                a, s, fo, sio, sis, fl, mp, ip = struct.unpack_from('<QQQQQQII', mm, mso + 56 * i)
-                if s:
-                    self.maps.append((a, s, f, fo, sio, sis))
+                rec = struct.unpack_from(fmt, mm, mso + rec_size * i)
+                a, s, fo = rec[:3]
+                if s and (fo > size or fo + s > size):
+                    raise ValueError('Invalid shared cache mapping range')
+                if not legacy:
+                    sio, sis = rec[3], rec[4]
+                    if sis and (sio > size or sio + sis > size):
+                        raise ValueError('Invalid shared cache slide info range')
+                    if s:
+                        self.maps.append((a, s, f, fo, sio, sis))
+                elif s:
+                    self.maps.append((a, s, f, fo, 0, 0))
         self.maps.sort()
         self.starts = [m[0] for m in self.maps]
         main = self.mm[main_path]
+        if len(main) < 0x20:
+            raise ValueError('Invalid shared cache image table')
         # Older caches store the image list immediately after mappingCount.
         header_size, = struct.unpack_from('<I', main, 16)
         io, ic = struct.unpack_from('<II', main, 24)
         if not ic and header_size >= 0x1C8:
+            if len(main) < 0x1C8:
+                raise ValueError('Invalid shared cache image table')
             io, ic = struct.unpack_from('<II', main, 0x1C0)
         if not ic or io < header_size or io + 32 * ic > len(main):
             raise ValueError('Invalid shared cache image table')
         self.images = []
         for i in range(ic):
             addr, _, _, poff, _ = struct.unpack_from('<QQQII', main, io + 32 * i)
-            end = bytes(main[poff:poff + 1024]).index(b'\0')
-            self.images.append(Image(self, addr, bytes(main[poff:poff + end]).decode()))
+            if poff >= len(main):
+                raise ValueError('Invalid shared cache image path')
+            chunk = bytes(main[poff:min(poff + 1024, len(main))])
+            try:
+                end = chunk.index(b'\0')
+            except ValueError:
+                raise ValueError('Invalid shared cache image path')
+            self.images.append(Image(self, addr, chunk[:end].decode()))
         self.by_path = {im.path: im for im in self.images}
         self._index = None
 
@@ -229,6 +275,10 @@ class Cache:
 
     def pointers(self, lo, hi):
         """All slid pointer slots in [lo, hi): arrays (location vmaddr, target vmaddr, high8, is_auth)."""
+        if self.legacy_mappings:
+            raise ValueError('pointer decoding requires slide info; legacy mappings are not supported')
+        if np is None:
+            raise ImportError('pointers() requires numpy')
         locs, tgts, h8s, auths = [], [], [], []
         for (a, s, f, fo, sio, sis) in self.maps:
             if not sis or a >= hi or a + s <= lo:

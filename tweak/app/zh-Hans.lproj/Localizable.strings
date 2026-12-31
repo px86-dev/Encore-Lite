@@ -17,6 +17,8 @@
 "delete.all" = "全部删除";
 "error.operation" = "操作失败";
 "error.request" = "无法向 encore-patch 发送请求";
+"apps.experimental" = "iOS 13 实验版本。应用补丁和安装功能已停用。";
+"error.unsupported" = "此 iOS 版本不支持该操作。";
 "error.setting" = "无法更改设置";
 "starting" = "正在启动…";
 "store.compatibility" = "App Store 兼容模式";

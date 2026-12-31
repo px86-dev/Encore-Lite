@@ -1,3 +1,6 @@
+#ifndef ENCORE_EXPERIMENTAL_IOS13
+#define ENCORE_EXPERIMENTAL_IOS13 0
+#endif
 #import "../Localization.h"
 #import "DecryptDay.h"
 #import <WebKit/WebKit.h>
@@ -509,7 +512,11 @@ static NSString *cborPayloadCSV(NSString *appID, NSString *version) {
     [_session invalidateAndCancel];
     [_webView stopLoading];
     _webView.navigationDelegate = nil;
+#if ENCORE_EXPERIMENTAL_IOS13
+    [_webView.configuration.userContentController removeScriptMessageHandlerForName:@"encore"];      // it retains this object
+#else
     [_webView.configuration.userContentController removeAllScriptMessageHandlers];      // it retains this object
+#endif
     [_webView removeFromSuperview];
     _webView = nil;
 }

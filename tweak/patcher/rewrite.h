@@ -93,6 +93,8 @@ std::vector<Import> encore_parse_reexports(const Bytes &data);
 bool encore_has_classic_fixups(const Bytes &data);
 void encore_classic_imports(const Bytes &data, const std::function<void(const std::string &name, int ordinal, bool weak)> &body);
 Bytes encore_chain_fixups(Bytes original);
+// Chained fixups of a thin arm64 image in format 6, written as format 2 for iOS 13.1. Classic and format 2 images stay as they are.
+Bytes encore_format2_fixups(Bytes image);
 // Throws std::runtime_error when the image cannot be rewritten; it is then used as it is.
 // These three take the image over: give it with std::move, a large app has programs of 200 MB.
 Bytes encore_rewrite_macho(Bytes original, const RewriteSettings &settings, const Findings &found, ExportSource &exports,

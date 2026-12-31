@@ -286,3 +286,175 @@ Bytes encore_chain_fixups(Bytes original) {
     store<uint32_t>(d, 16, load<uint32_t>(d, 16) + (l.exports[1] ? 1 : 0)); store<uint32_t>(d, 20, commands - (old - size));
     return d;
 }
+
+namespace {
+
+enum : uint32_t { F2_SEGMENT = 0x19, F2_CHAINED = 0x80000034, F2_ARM64 = 0x0100000C };
+enum : uint16_t { F2_PTR_64 = 2, F2_PTR_64_OFFSET = 6 };
+
+struct F2Segment {
+    std::string name;
+    uint64_t vmaddr, vmsize, fileoff, filesize;
+};
+struct F2Starts {
+    uint32_t segment;
+    uint64_t at, pageSize, segmentOffset;
+    uint16_t format, pageCount;
+};
+
+Bytes format2Fixups(Bytes image) {
+    if (image.size() < 32) fail("truncated Mach-O");
+    if (load<uint32_t>(image, 0) != 0xFEEDFACF || load<uint32_t>(image, 4) != F2_ARM64) fail("not a thin arm64 Mach-O");
+    const uint32_t ncmds = load<uint32_t>(image, 16), sizeofcmds = load<uint32_t>(image, 20);
+    const uint64_t commandsEnd = 32 + (uint64_t)sizeofcmds;
+    if (commandsEnd > image.size()) fail("load commands outside the file");
+
+    std::vector<F2Segment> segments;
+    bool chained = false;
+    uint64_t fixupsAt = 0, fixupsSize = 0;
+    uint64_t at = 32;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        if (commandsEnd - at < 8) fail("truncated load command");
+        const uint32_t cmd = load<uint32_t>(image, at), size = load<uint32_t>(image, at + 4);
+        if (size < 8 || size > commandsEnd - at) fail("bad load command size");
+        if (cmd == F2_SEGMENT) {
+            if (size < 72) fail("bad segment command");
+            const uint32_t sections = load<uint32_t>(image, at + 64);
+            if ((uint64_t)sections * 80 + 72 != size) fail("bad segment command size");
+            F2Segment s;
+            const char *name = (const char *)image.data() + at + 8;
+            size_t length = 0; while (length < 16 && name[length]) length++;
+            s.name.assign(name, length);
+            s.vmaddr = load<uint64_t>(image, at + 24); s.vmsize = load<uint64_t>(image, at + 32);
+            s.fileoff = load<uint64_t>(image, at + 40); s.filesize = load<uint64_t>(image, at + 48);
+            if (s.vmsize > UINT64_MAX - s.vmaddr) fail("segment memory range overflows");
+            if (s.fileoff > image.size() || s.filesize > image.size() - s.fileoff) fail("segment outside the file");
+            if (s.filesize > s.vmsize) fail("segment file range exceeds its mapping");
+            segments.push_back(s);
+        } else if (cmd == F2_CHAINED) {
+            if (chained) fail("more than one chained fixups command");
+            if (size < 16) fail("bad chained fixups command");
+            chained = true;
+            fixupsAt = load<uint32_t>(image, at + 8); fixupsSize = load<uint32_t>(image, at + 12);
+        }
+        at += size;
+    }
+    if (at != commandsEnd) fail("load commands do not match their size");
+    if (!chained) return image;
+
+    if (segments.empty()) fail("no segments");
+    for (size_t i = 0; i < segments.size(); i++) for (size_t j = 0; j < i; j++) {
+        const F2Segment &a = segments[i], &b = segments[j];
+        if (a.filesize && b.filesize && a.fileoff < b.fileoff + b.filesize && b.fileoff < a.fileoff + a.filesize) fail("segments overlap in the file");
+        if (a.vmsize && b.vmsize && a.vmaddr < b.vmaddr + b.vmsize && b.vmaddr < a.vmaddr + a.vmsize) fail("segments overlap in memory");
+    }
+    bool header = false;
+    uint64_t base = 0;
+    for (const F2Segment &s : segments) {
+        if (s.name == "__PAGEZERO" || !s.filesize) continue;
+        if (s.fileoff) continue;
+        if (header) fail("more than one segment maps the header");
+        if (s.filesize < commandsEnd) fail("header mapping is too small");
+        base = s.vmaddr; header = true;
+    }
+    if (!header) fail("no file-backed header segment");
+
+    if (fixupsSize < 28 || fixupsAt > image.size() || fixupsSize > image.size() - fixupsAt) fail("chained fixups outside the file");
+    bool mapped = false;
+    for (const F2Segment &s : segments)
+        if (s.name == "__LINKEDIT" && s.filesize && fixupsAt >= s.fileoff && fixupsAt - s.fileoff <= s.filesize && fixupsSize <= s.filesize - (fixupsAt - s.fileoff)) mapped = true;
+    if (!mapped) fail("chained fixups outside the mappings");
+
+    const uint64_t blob = fixupsAt, blobEnd = blob + fixupsSize;
+    if (load<uint32_t>(image, blob) != 0) fail("unsupported chained fixups version");
+    const uint32_t startsOffset = load<uint32_t>(image, blob + 4), importsOffset = load<uint32_t>(image, blob + 8);
+    const uint32_t symbolsOffset = load<uint32_t>(image, blob + 12), importsCount = load<uint32_t>(image, blob + 16);
+    const uint32_t importsFormat = load<uint32_t>(image, blob + 20), symbolsFormat = load<uint32_t>(image, blob + 24);
+    if (startsOffset < 28 || startsOffset > fixupsSize) fail("chained starts outside the data");
+    if (importsOffset > fixupsSize || symbolsOffset > fixupsSize) fail("chained imports outside the data");
+    const uint64_t importSize = importsFormat == 1 ? 4 : importsFormat == 2 ? 8 : importsFormat == 3 ? 16 : 0;
+    if (!importSize) fail("unsupported chained imports format");
+    if (symbolsFormat > 1) fail("unsupported chained symbols format");
+    if ((uint64_t)importsCount * importSize > fixupsSize - importsOffset) fail("chained imports outside the data");
+
+    const uint64_t startsBase = blob + startsOffset;
+    if (blobEnd - startsBase < 4) fail("chained starts outside the data");
+    const uint32_t segCount = load<uint32_t>(image, startsBase);
+    if ((uint64_t)segCount != segments.size()) fail("chained starts do not match the segments");
+    const uint64_t startsHeader = 4 + (uint64_t)segCount * 4;
+    if (startsHeader > blobEnd - startsBase) fail("chained starts outside the data");
+
+    std::vector<F2Starts> starts;
+    std::vector<std::pair<uint64_t, uint64_t>> spans;
+    for (uint32_t i = 0; i < segCount; i++) {
+        const uint32_t offset = load<uint32_t>(image, startsBase + 4 + (uint64_t)i * 4);
+        if (!offset) continue;
+        if (offset < startsHeader || offset > blobEnd - startsBase) fail("chained segment starts outside the data");
+        const uint64_t at = startsBase + offset;
+        if (blobEnd - at < 22) fail("truncated chained segment starts");
+        const uint32_t size = load<uint32_t>(image, at);
+        F2Starts s;
+        s.segment = i; s.at = at;
+        s.pageSize = load<uint16_t>(image, at + 4);
+        s.format = load<uint16_t>(image, at + 6);
+        s.segmentOffset = load<uint64_t>(image, at + 8);
+        s.pageCount = load<uint16_t>(image, at + 20);
+        if (s.format != F2_PTR_64 && s.format != F2_PTR_64_OFFSET) fail("unsupported chained pointer format");
+        if (s.pageSize != 0x1000 && s.pageSize != 0x4000) fail("unsupported chained page size");
+        if (size < 22 || size < 22 + (uint64_t)s.pageCount * 2 || size > blobEnd - at) fail("bad chained segment starts size");
+        for (const auto &span : spans)
+            if (at < span.first + span.second && span.first < at + size) fail("overlapping chained segment starts");
+        spans.push_back({at, size});
+        const F2Segment &segment = segments[i];
+        if (segment.name == "__PAGEZERO" || segment.name == "__LINKEDIT" || !segment.filesize) fail("chained starts for a segment without file data");
+        if (segment.vmaddr < base || s.segmentOffset != segment.vmaddr - base) fail("chained segment start does not match its mapping");
+        const uint64_t pages = segment.vmsize / s.pageSize + (segment.vmsize % s.pageSize != 0);
+        if (s.pageCount > pages) fail("chained pages outside the segment");
+        starts.push_back(s);
+    }
+
+    const uint64_t targetMask = (1ULL << 36) - 1;
+    // One forward chain per page and disjoint mappings allow a single pass on our private copy.
+    for (const F2Starts &s : starts) {
+        const F2Segment &segment = segments[s.segment];
+        for (uint32_t page = 0; page < s.pageCount; page++) {
+            const uint16_t first = load<uint16_t>(image, s.at + 22 + (uint64_t)page * 2);
+            if (first == 0xFFFF) continue;
+            if (first & 0x8000) fail("multiple chain starts are not supported");
+            if (first & 3) fail("unaligned chain start");
+            if ((uint64_t)first + 8 > s.pageSize) fail("chain start outside its page");
+            const uint64_t pageBase = (uint64_t)page * s.pageSize;
+            uint64_t offset = first;
+            for (;;) {
+                const uint64_t slot = pageBase + offset;
+                if (slot > segment.vmsize || segment.vmsize - slot < 8) fail("fixup outside the segment");
+                if (slot > segment.filesize || segment.filesize - slot < 8) fail("fixup slot is not file-backed");
+                const uint64_t fileAt = segment.fileoff + slot;
+                const uint64_t raw = load<uint64_t>(image, fileAt), next = (raw >> 51) & 0xFFF;
+                if (fileAt < commandsEnd) fail("fixup in Mach-O header");
+                if (next == 1) fail("overlapping fixup slots");
+                if (raw >> 63) {
+                    if ((raw & 0xFFFFFF) >= importsCount) fail("invalid chained bind index");
+                } else if (s.format == F2_PTR_64_OFFSET) {
+                    const uint64_t target = raw & targetMask;
+                    if (base > targetMask || target > targetMask - base) fail("rebase target overflows format 2");
+                    const uint64_t value = (raw & ~targetMask) | (base + target);
+                    store<uint64_t>(image, fileAt, value);
+                }
+                if (!next) break;
+                const uint64_t step = (uint64_t)next * 4;
+                if (step > s.pageSize - offset) fail("chain next outside its page");
+                offset += step;
+                if (offset + 8 > s.pageSize) fail("chain next outside its page");
+            }
+        }
+        if (s.format == F2_PTR_64_OFFSET) store<uint16_t>(image, s.at + 6, F2_PTR_64);
+    }
+    return image;
+}
+
+} // namespace
+
+Bytes encore_format2_fixups(Bytes image) {
+    return format2Fixups(std::move(image));
+}

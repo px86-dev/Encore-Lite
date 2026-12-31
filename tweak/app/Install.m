@@ -1,4 +1,5 @@
 #import "../AppleApps.h"
+#import "../Capabilities.h"
 #import "../DecryptDayMode.h"
 #import "../Localization.h"
 #import "Install.h"
@@ -177,7 +178,7 @@ static NSString *install(NSString *ipa, NSString *identifier, NSDictionary *meta
 }
 
 NSString *EncoreUninstall(NSString *identifier) {
-    if (!identifier.length || ELAppleIdentifier(identifier)) return EL(@"delete.unsupported");
+    if (!identifier.length || ELAppleIdentifier(identifier) || !ELCapabilityEnabled(ELCapInstaller)) return EL(@"delete.unsupported");
     id workspace = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
     SEL run = NSSelectorFromString(@"uninstallApplication:withOptions:error:usingBlock:");
     if (![workspace respondsToSelector:run]) return EL(@"delete.unsupported");
@@ -209,6 +210,10 @@ static NSString *waitUntilReady(NSString *identifier, NSString *state) {
 }
 
 void EncoreInstallIPA(NSString *ipa, NSString *itemID, NSString *name, BOOL chosen, NSString *state, void (^progress)(NSString *), void (^completion)(NSString *)) {
+    if (!ELCapabilityEnabled(ELCapInstaller)) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(EL(@"install.unsupported")); });
+        return;
+    }
     void (^report)(NSString *) = ^(NSString *message) { dispatch_async(dispatch_get_main_queue(), ^{ progress(message); }); };
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSDictionary *info = infoOfIPA(ipa);

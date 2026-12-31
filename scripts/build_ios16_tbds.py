@@ -33,7 +33,7 @@ def exports(cache, path, seen=None):
 
 
 EXTRA_LIBRARIES = {
-    '/usr/lib/libSystem.B.dylib', '/usr/lib/libc++.1.dylib',
+    '/usr/lib/libz.1.dylib', '/usr/lib/libSystem.B.dylib', '/usr/lib/libc++.1.dylib',
     '/usr/lib/libobjc.A.dylib', '/usr/lib/libicucore.A.dylib', '/usr/lib/libcompression.dylib',
 }
 

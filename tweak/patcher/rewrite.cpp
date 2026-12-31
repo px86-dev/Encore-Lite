@@ -982,6 +982,7 @@ Bytes encore_move_libraries(Bytes original, const std::map<std::string, std::str
 std::string encore_present_path(const std::string &path, ExportSource &sys) {
     static const std::map<std::string, std::string> earlier = {
         {"/System/Library/Frameworks/ActivityKit.framework/ActivityKit", "/System/Library/PrivateFrameworks/ActivityKit.framework/ActivityKit"},
+        {"/System/Library/Frameworks/AVFAudio.framework/AVFAudio", "/System/Library/Frameworks/AVFoundation.framework/Frameworks/AVFAudio.framework/AVFAudio"},
     };
     auto it = earlier.find(path);
     return it != earlier.end() && !sys.ships(path) && sys.ships(it->second) ? it->second : path;

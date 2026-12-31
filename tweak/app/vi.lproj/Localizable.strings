@@ -17,6 +17,8 @@
 "delete.all" = "Xoá tất cả";
 "error.operation" = "Thao tác không thành công";
 "error.request" = "Không gửi được yêu cầu tới encore-patch";
+"apps.experimental" = "Bản thử nghiệm iOS 13. Tính năng vá và cài đặt ứng dụng đang tắt.";
+"error.unsupported" = "Hành động này không được hỗ trợ trên phiên bản iOS này.";
 "error.setting" = "Không thay đổi được mục này";
 "starting" = "Đang khởi động…";
 "store.compatibility" = "Tương thích App Store";
