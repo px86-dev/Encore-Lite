@@ -5,12 +5,19 @@ It is published at <https://repo.px86.dev>. The iOS 27 SwiftUI family is Apple's
 that need it are adapted for iOS 16's SwiftUI, and may not work.
 
 It needs iOS 16.0 to 16.7 on any chip (or iOS 17.0 to 17.3.1, rootless or RootHide: [IOS17.md](IOS17.md); or iOS 15, any jailbreak: [IOS15.md](IOS15.md)), a rootful (`iphoneos-arm`), rootless (`iphoneos-arm64`) or RootHide (`iphoneos-arm64e`) jailbreak,
-ElleKit 1.2 or later, and AppSync Unified. Older ElleKit breaks a system function on iOS 16 with an A12 or later, and adapted apps end at launch.
+and ElleKit 1.2 or later. Older ElleKit breaks a system function on iOS 16 with an A12 or later, and adapted apps end at launch.
 The names of the packages say which jailbreak they are for, not which chip. Only the iPhone X with iOS 16.7
 has been tested; for the others it was checked that the code uses nothing they lack (`tweak/tests/instructions.py`, and the exports of iOS 16.0.3 and 16.1).
 The repository also carries ElleKit, so that Sileo can install it as a dependency: the author's official release, unmodified,
 with its license. It carried AppSync Unified too until 0.2.0. Other repositories have the same files under another package name
-(CyPwn's is `xyz.cypwn.appsyncunified`), and dpkg refuses to install ours over them. The package accepts any of those names.
+(CyPwn's is `xyz.cypwn.appsyncunified`), and dpkg refuses to install ours over them.
+
+AppSync Unified is recommended and no longer needed (up to 0.6.5 the package depended on it). It did two things, and there is another way for both:
+
+- SpringBoard refuses an app whose signature iOS does not trust, and a patched app has one made on the phone. `encore-patch` lists the apps it signed
+  (`signed` in `encore-launch.plist`), and EncoreLaunch has SpringBoard take those, and no others (`hookTrust` in `tweak/launch/EncoreLaunch.m`).
+- iOS's installer refuses an IPA that is not from the App Store. Without AppSync Unified the control app has TrollStore install it
+  ([below](#apps-from-an-ipa-file)). With neither of them there are only apps from the App Store.
 
 ## Checking the iOS version
 
@@ -77,7 +84,7 @@ IPA file or decrypt.day are patched as before.
 
 The control app does the same: tap an app in its list to patch it, to update its patch, to put its App Store files back, or to have it left
 alone ("Don't Patch This App", for one that works on iOS 16 although it asks for a newer version). It leaves a file named after the app in
-`/private/var/tmp/encore-choices`, with `adapt`, `leave`, `discard` or `libraries` in it (or `clean`, `clear-logs`), and launchd starts
+`/private/var/tmp/encore-choices`, with `adapt`, `leave`, `discard` or `libraries` in it (or `install`, `clean`, `clear-logs`), and launchd starts
 `encore-patch auto`. That says what there is in `status.plist`, what it is doing in `working.plist` and how a request ended in `result.plist`,
 all in its state folder. While `.manual` is in the folder of requests, patched apps are only updated when that is asked for.
 
@@ -213,7 +220,6 @@ Tested on one phone (iPhone X, iOS 16.7, palera1n rootless) with one app of 416 
 running it and its Live Activity extension, updating the package, and restoring. Not tested: installing through Sileo, removing the
 package, and other rootless jailbreaks.
 
-- SpringBoard has to be restarted once after AppSync Unified is installed, or it refuses adapted apps because of their signature.
 - Apps adapted on a rootful jailbreak do not open after the same phone is started rootless, because their library is not there. iOS may
   show them with a cloud. They are not gone: they need the rootful jailbreak again.
 
@@ -317,6 +323,10 @@ Before it installs, it reads the IPA (`EncoreReadIPA` in `tweak/app/Install.m`) 
   only if this phone may open it;
 - Apple's own apps, and one whose program is missing, damaged, universal or 32-bit;
 - one for which there is too little space: twice its size and 300 MB.
+
+With AppSync Unified iOS's installer takes it. Without it TrollStore does, if it is on the phone: its helper has to run as root, so the control app names the copy
+after the app and asks `encore-patch` with `install` in `encore-choices`. Such an app is one of TrollStore's: it is in its list, and it is deleted there or in the
+control app, not on the Home Screen. An IPA that is still encrypted always goes to iOS's installer. TrollStore Lite is not used.
 
 It works on a copy, which is deleted afterwards. What another app hands over is in the control app's `Documents/Inbox`; iOS lets it read that only
 if its program is signed with the bundle identifier (`tweak/app/build_app.sh`). An app that was left alone before is patched again. That an app installs does not mean

@@ -12,4 +12,8 @@ void EncoreInstallIPA(NSString *ipa, NSString *_Nullable itemID, NSString *_Null
                       void (^progress)(NSString *message), void (^completion)(NSString *_Nullable error));
 // Deletes an app with its data. Returns why it could not, or nil. Takes a few seconds: not for the main thread.
 NSString *_Nullable EncoreUninstall(NSString *identifier);
+
+// In EncoreLite.m. Leaves a request for encore-patch, and returns why it could not, or nil. And where one of encore-patch's files is.
+NSString *_Nullable EncoreAsk(NSString *identifier, NSString *action);
+NSString *EncoreStateFile(NSString *name);
 NS_ASSUME_NONNULL_END

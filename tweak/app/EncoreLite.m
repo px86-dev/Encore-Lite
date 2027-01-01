@@ -113,6 +113,8 @@ static NSString *ask(NSString *identifier, NSString *action) {
     if (![action writeToFile:temporary atomically:NO encoding:NSUTF8StringEncoding error:&error]) return error.localizedDescription;
     return rename(temporary.fileSystemRepresentation, path.fileSystemRepresentation) ? @(strerror(errno)) : nil;
 }
+NSString *EncoreAsk(NSString *identifier, NSString *action) { return ask(identifier, action); }
+NSString *EncoreStateFile(NSString *name) { return stateFile(name); }
 
 // launchd starts encore-patch when something changes in that folder. It writes a new list then: it may have missed an app.
 static void askForList(void) {

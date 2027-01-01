@@ -2,6 +2,8 @@
 #import "../DecryptDayMode.h"
 #import "../Localization.h"
 #import "Install.h"
+#import "../PatchedApps.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <unistd.h>
@@ -159,6 +161,47 @@ NSDictionary<NSString *, NSString *> *EncoreReadIPA(NSString *ipa, NSString **er
     return out;
 }
 
+// AppSync Unified has iOS's installer take an app with any signature. All its packages have this file. If the sandbox does not say, it is there.
+static BOOL hasAppSync(void) {
+    static const char here; Dl_info own;
+    NSString *root = ELRootOf(dladdr(&here, &own) && own.dli_fname ? @(own.dli_fname) : @"");
+    return !access([root stringByAppendingString:@"/Library/MobileSubstrate/DynamicLibraries/AppSyncUnified-installd.dylib"].fileSystemRepresentation, F_OK) || errno != ENOENT;
+}
+static BOOL hasTrollStore(void) {
+    NSString *app = installedPath(@"com.opa334.TrollStore");
+    return app && !access([app stringByAppendingPathComponent:@"trollstorehelper"].fileSystemRepresentation, F_OK);
+}
+// The user's own from the App Store. iOS installs it as it is, and TrollStore cannot.
+static BOOL encryptedIPA(NSString *ipa, NSString *program) {
+    __block int encrypted = 0;
+    entriesOf(ipa, ^BOOL(int fd, NSArray *path, const uint8_t *entry) {
+        if (!inApp(path, program)) return NO;
+        encrypted = encryptionOf(entryData(fd, entry, 512 << 10));
+        return YES;
+    });
+    return encrypted > 0;
+}
+
+// Has TrollStore install it. Its helper has to run as root, so encore-patch starts it (installWithTrollStore in patcher/main.mm) and finds the file by the
+// app's identifier.
+static NSString *installWithTrollStore(NSString *ipa, NSString *identifier) {
+    NSString *file = [[ipa.stringByDeletingLastPathComponent stringByAppendingPathComponent:identifier] stringByAppendingPathExtension:@"ipa"];
+    NSDictionary *(^answer)(void) = ^NSDictionary *{ id one = [NSDictionary dictionaryWithContentsOfFile:EncoreStateFile(@"result.plist")][identifier]; return [one isKindOfClass:NSDictionary.class] ? one : nil; };
+    NSDictionary *old = answer();
+    if (rename(ipa.fileSystemRepresentation, file.fileSystemRepresentation)) return [NSString stringWithFormat:EL(@"install.trollstoreFailed"), @(strerror(errno))];
+    NSString *error = EncoreAsk(identifier, @"install");
+    if (error) error = [NSString stringWithFormat:EL(@"install.trollstoreFailed"), error];
+    for (NSDate *start = NSDate.date; !error && -start.timeIntervalSinceNow < 900; usleep(500000)) @autoreleasepool {      // it may be patching another app
+        NSDictionary *now = answer();
+        if (!now || [now isEqual:old] || ![now[@"action"] isEqual:@"install"]) continue;
+        sleep(1);                           // the date has whole seconds: the next request must not find this answer
+        NSString *why = text(now[@"error"]);
+        return why.length ? [NSString stringWithFormat:EL(@"install.trollstoreFailed"), ELReason(why)] : nil;
+    }
+    unlink(file.fileSystemRepresentation);
+    return error ?: EL(@"install.trollstoreTimeout");
+}
+
 static NSString *install(NSString *ipa, NSString *identifier, NSDictionary *metadata, void (^progress)(NSString *)) {
     id workspace = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
     SEL run = NSSelectorFromString(@"installApplication:withOptions:error:usingBlock:");
@@ -173,7 +216,9 @@ static NSString *install(NSString *ipa, NSString *identifier, NSDictionary *meta
         if ([percent isKindOfClass:NSNumber.class]) progress([NSString stringWithFormat:EL(@"install.progress"), percent.intValue]);
     });
     NSLog(@"encore-install: %@ %d %@", identifier, ok, error);
-    return ok ? nil : [NSString stringWithFormat:EL(@"install.failed"), error.localizedDescription ?: EL(@"install.unknown")];
+    if (ok) return nil;
+    NSString *why = [NSString stringWithFormat:EL(@"install.failed"), error.localizedDescription ?: EL(@"install.unknown")];
+    return hasAppSync() ? why : [NSString stringWithFormat:@"%@\n\n%@", why, EL(@"install.needs")];
 }
 
 NSString *EncoreUninstall(NSString *identifier) {
@@ -225,11 +270,13 @@ void EncoreInstallIPA(NSString *ipa, NSString *itemID, NSString *name, BOOL chos
             if (name.length) metadata[@"itemName"] = name;
             metadata[@"bundleShortVersionString"] = text(info[@"CFBundleShortVersionString"]);
             metadata[@"bundleVersion"] = text(info[@"CFBundleVersion"]);
-            report(EL(@"install.start"));
+            // With AppSync Unified as before: the App Store knows an app that iOS installed, and it can be deleted on the Home Screen.
+            const BOOL trollStore = !hasAppSync() && hasTrollStore() && !encryptedIPA(ipa, text(info[@"CFBundleExecutable"]));
+            report(trollStore ? EL(@"install.trollstore") : EL(@"install.start"));
             NSString *mark = markOf(identifier);
             [NSFileManager.defaultManager createDirectoryAtPath:mark.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
             if (![(installedPath(identifier) ?: @"") writeToFile:mark atomically:YES encoding:NSUTF8StringEncoding error:nil]) error = EL(@"install.prepareError");
-            else if ((error = install(ipa, identifier, metadata, report))) unlink(mark.fileSystemRepresentation);
+            else if ((error = trollStore ? installWithTrollStore(ipa, identifier) : install(ipa, identifier, metadata, report))) unlink(mark.fileSystemRepresentation);
         }
         unlink(ipa.fileSystemRepresentation);
         if (!error && !chosen) { report(EL(@"install.prepare")); error = waitUntilReady(identifier, state); }

@@ -199,6 +199,10 @@
 "install.unsupported" = "Encore Lite 无法在当前 iOS 版本上安装 App。";
 "install.progress" = "正在安装… %d%%";
 "install.failed" = "iOS 无法安装 App：%@";
+"install.trollstore" = "正在通过 TrollStore 安装…";
+"install.trollstoreFailed" = "TrollStore 无法安装 App：%@";
+"install.trollstoreTimeout" = "TrollStore 安装此 App 的时间过长。请导出日志查看原因。";
+"install.needs" = "安装非 App Store 来源的 App 需要 TrollStore 或 AppSync Unified。";
 "install.unknown" = "未知错误";
 "install.patchError" = "App 已安装，但适配失败：%@";
 "install.timeout" = "App 已安装，但适配时间过长。请导出日志查看原因。";
