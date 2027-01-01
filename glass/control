@@ -1,0 +1,9 @@
+Package: com.lgyz.encoreglass
+Name: Encore Glass 16
+Version: 1.0.1
+Architecture: iphoneos-arm64
+Description: Liquid Glass for the apps Encore Lite patched. iOS 26 apps ask for UIGlassEffect; this stands the name in and the panels are painted by the glass engine that is installed, LiquidGlass (LGGlassView) first and then LiquidAss (LGLiveBackdropView). Which one, and the iOS an app is told it runs on, is set in Encore Lite and written into each app's Info.plist.
+Maintainer: lgyz6767
+Author: lgyz6767
+Section: Tweaks
+Depends: mobilesubstrate (>= 0.9.5000) | com.opa334.ellekit, firmware (>= 15.0)

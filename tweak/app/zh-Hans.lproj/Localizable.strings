@@ -231,5 +231,20 @@
 "delete.warning" = "此 App 及其所有数据将从本机删除。此操作无法撤销。";
 "delete.now" = "正在删除…";
 "delete.failed" = "未能删除“%@”";
-"delete.busy" = "请先停止当前任务，再删除 App。";
-"delete.unsupported" = "无法在 Encore Lite 中删除此 App。";
+"delete.busy" = "正在为此 App 打补丁，请先停止。";
+"delete.unsupported" = "无法在此删除该 App";
+
+/* 液态玻璃：iOS 26 的 App 要的玻璃由哪个引擎画，以及告诉它跑在哪个 iOS 上 */
+"glass" = "液态玻璃";
+"glass.hint" = "为 iOS 26 写的 App 用 UIGlassEffect 画液态玻璃。Encore 把这个名字顶上一个实现，玻璃由手机上装着的引擎来画：先用 LiquidGlass，其次 LiquidAss。选择存在一个文件里，再写进每个已打补丁的 App；App 在启动时读它。";
+"glass.engine" = "玻璃引擎";
+"glass.engine.hint" = "自动：用手机里装着的那个引擎，先 LiquidGlass（LGGlassView），其次 LiquidAss（LGLiveBackdropView）。关闭：保留 iOS 16 自己的毛玻璃。";
+"glass.engine.auto" = "自动";
+"glass.engine.liquidglass" = "仅 LiquidGlass";
+"glass.engine.liquidass" = "仅 LiquidAss";
+"glass.engine.off" = "关闭";
+"glass.version" = "告诉 App 的 iOS 版本";
+"glass.version.hint" = "自动：沿用 App 自己声明的 iOS 版本（Encore 会把它降低，好让 App 装得上、打得开）。填一个版本如 26.0：改为告诉 App 它就跑在 26.0 上，#available(iOS 26, *) 会走新分支，那条分支要的玻璃由引擎来画。";
+"glass.version.auto" = "自动";
+"glass.version.bad" = "不是有效的版本号";
+"glass.told.none" = "没有可写入的 App：还没有任何 App 打过补丁。这个选择会保留，下次打补丁时写进去。";

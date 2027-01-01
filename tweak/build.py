@@ -162,7 +162,7 @@ def job(label, program, **more):
     return plistlib.dumps(dict(Label=label, ProgramArguments=program, RunAtLoad=True, UserName='root', **more))
 
 
-def components(jailbreak, patcher, installer, launch, store, cellular, decrypt_v5, data):
+def components(jailbreak, patcher, installer, launch, store, cellular, glass, decrypt_v5, data):
     """Every file of the package: path below the jailbreak's root -> (contents, mode)."""
     number, root, embeds, system = jailbreak
     build = ROOT / 'build'
@@ -180,6 +180,7 @@ def components(jailbreak, patcher, installer, launch, store, cellular, decrypt_v
         TWEAKS + 'EncoreLaunch.dylib': launch,
         TWEAKS + 'EncoreStore.dylib': store,
         TWEAKS + 'EncoreCellular.dylib': cellular,
+        TWEAKS + 'EncoreGlass16.dylib': glass,          # Liquid Glass for apps for iOS 26 (glass/GlassEngine.m)
     }
     texts = {
         **ios16.texts(data), **ios17.texts(embeds),
@@ -188,6 +189,7 @@ def components(jailbreak, patcher, installer, launch, store, cellular, decrypt_v
         TWEAKS + 'EncoreLaunch.plist': HERE / 'launch/EncoreLaunch.plist',
         TWEAKS + 'EncoreStore.plist': HERE / 'store/EncoreStore.plist',
         TWEAKS + 'EncoreCellular.plist': HERE / 'cellular/EncoreCellular.plist',
+        TWEAKS + 'EncoreGlass16.plist': ROOT / 'glass/EncoreGlass16.plist',
         'usr/share/doc/encore-lite/LICENSE': ROOT / 'LICENSE',
         'usr/share/doc/encore-lite/THIRD_PARTY_NOTICES.md': ROOT / 'THIRD_PARTY_NOTICES.md',
         'usr/share/doc/encore-lite/ipadecrypt-LICENSE': ROOT / 'third_party/ipadecrypt-helper/LICENSE',
@@ -283,12 +285,17 @@ def main():
             built[architecture] = (
                 pool.submit(device, PATCHER, architecture + '/encore-patch', '-std=c++17', '-DENCORE_JAILBREAK=%d' % number, '-lsqlite3',
                             entitlements=HERE / 'patcher/entitlements.plist', minimum=minimum),
+                pool.submit(device, [ROOT / 'glass/GlassEngine.m'], '%s/EncoreGlass16.dylib' % architecture, '-dynamiclib', '-install_name',
+                            '%s/%sEncoreGlass16.dylib' % (root, TWEAKS), '-framework', 'UIKit', '-framework', 'QuartzCore',
+                            '-Wno-error',                            # it is one file of plain Objective-C, and the SDK's warnings are not the same
+                            architectures=('arm64', 'arm64e'), minimum=minimum),
                 *(pool.submit(device, [HERE / folder / (name + '.m')], '%s/%s.dylib' % (architecture, name), '-dynamiclib', '-install_name',
                               '%s/%s%s.dylib' % (root, TWEAKS, name), *more, architectures=('arm64', 'arm64e'), minimum=minimum)
                   for folder, name, more in (('installer', 'EncoreInstaller', ('-lsqlite3',)), ('launch', 'EncoreLaunch', ()), ('cellular', 'EncoreCellular', ()), ('store', 'EncoreStore', (*kit, '-framework', 'QuartzCore', '-DENCORE_VERSION="%s"' % version())))))
         for one in hosts: one.result()
-        for architecture, (patcher, installer, launch, cellular, store) in built.items():
-            files = components(JAILBREAKS[architecture], patcher.result(), installer.result(), launch.result(), store.result(), cellular.result(), decrypt_v5, data)
+        for architecture, (patcher, glass, installer, launch, cellular, store) in built.items():
+            files = components(JAILBREAKS[architecture], patcher.result(), installer.result(), launch.result(), store.result(), cellular.result(),
+                               glass.result(), decrypt_v5, data)
             out = package(architecture, files)
             print('%s: %d files, %.1f MB' % (out, len(files), out.stat().st_size / 1e6))
 

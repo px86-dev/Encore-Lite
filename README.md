@@ -73,6 +73,14 @@ The full research and deployment workflows use additional inputs depending on th
   `SymbolOrder.swift` reads. They are Apple's data and are not included.
 - macOS with Apple's command line tools, `ldid`, `ipsw`, `libimobiledevice` and Python 3 with NumPy.
 
+## Liquid Glass, painted by an engine (this fork)
+
+An app for iOS 26 asks for `UIGlassEffect`; this fork stands the name in, and the panels are painted by LiquidGlass (`LGGlassView`) or
+LiquidAss (`LGLiveBackdropView`), whichever is installed. The control app has two rows for it: the engine (Automatic by default), and the
+iOS a patched app is told it runs on (Automatic by default, or e.g. `26.0` so that `#available(iOS 26, *)` takes the newer path). See
+[docs/GLASS.md](docs/GLASS.md). The code is a small tweak of its own (`glass/`, `com.lgyz.encoreglass`), which builds without
+the dyld shared caches Encore itself needs.
+
 ## License
 
 [GPL-3.0](LICENSE). Some files come from other projects under their own terms: see

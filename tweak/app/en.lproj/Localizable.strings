@@ -233,3 +233,18 @@
 "delete.failed" = "%@ was not deleted";
 "delete.busy" = "It is being patched. Stop that first.";
 "delete.unsupported" = "This app cannot be deleted here";
+
+/* Liquid Glass: which engine paints what an iOS 26 app asks for, and the iOS it is told it runs on */
+"glass" = "Liquid Glass";
+"glass.hint" = "An app for iOS 26 draws Liquid Glass with UIGlassEffect. Encore stands that name in, and the glass is painted by the engine installed here: LiquidGlass first, then LiquidAss. The choice is kept in a file and written into each patched app; an app reads it when it starts.";
+"glass.engine" = "Engine";
+"glass.engine.hint" = "Auto takes the engine that is installed: LiquidGlass (LGGlassView) first, then LiquidAss (LGLiveBackdropView). Off leaves iOS 16's own blur in place.";
+"glass.engine.auto" = "Automatic";
+"glass.engine.liquidglass" = "LiquidGlass only";
+"glass.engine.liquidass" = "LiquidAss only";
+"glass.engine.off" = "None";
+"glass.version" = "iOS the app is told";
+"glass.version.hint" = "Automatic keeps the iOS the app says it needs, which Encore lowers so that the app installs and opens. A version such as 26.0 tells the app it runs there instead: #available(iOS 26, *) takes the newer path, and the glass that path asks for is painted by the engine.";
+"glass.version.auto" = "Automatic";
+"glass.version.bad" = "That is not a version";
+"glass.told.none" = "Nothing to write it into: no app is patched yet. The choice is kept and written with the next patch.";

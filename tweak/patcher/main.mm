@@ -20,6 +20,7 @@
 #import "../AppleApps.h"
 #import "../Capabilities.h"
 #import "../PatchedApps.h"
+#import "../GlassChoice.h"
 #import "../../shims/common/SystemVersion.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <UserNotifications/UserNotifications.h>
@@ -1701,6 +1702,23 @@ static Signing plainSigning(Signing s, bool program) {
     s.entitlements = [NSPropertyListSerialization dataWithPropertyList:own format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
     return s;
 }
+// The Liquid Glass choice (tweak/GlassChoice.h), in the app's own Info.plist, where EncoreGlass16.dylib reads it (glass/GlassEngine.m).
+// Written with every patch, so an app patched before the choice was made follows it after its next patch; the `glass` request rewrites these
+// two keys alone, without decrypting or rewriting anything again.
+static void writeGlassKeys(NSString *bundle) {
+    NSString *path = [bundle stringByAppendingPathComponent:@"Info.plist"]; NSPropertyListFormat format = NSPropertyListBinaryFormat_v1_0;
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSMutableDictionary *info = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListMutableContainers format:&format error:nil] : nil;
+    if (![info isKindOfClass:NSDictionary.class]) fail(@"cannot read %@", path);
+    NSDictionary *choice = ELGlassChoice();
+    info[kELGlassInfoEngine] = choice[kELGlassEngineKey];
+    NSString *version = text(choice[kELGlassVersionKey]);
+    if (version.length && ![version isEqual:@"auto"]) info[kELGlassInfoVersion] = version;
+    else [info removeObjectForKey:kELGlassInfoVersion];
+    data = [NSPropertyListSerialization dataWithPropertyList:info format:format options:0 error:nil];
+    if (!data) fail(@"cannot write %@", path);
+    writeFile(path, data.bytes, data.length, nullptr); chmod(path.fileSystemRepresentation, 0644);
+}
 // What installs an IPA compares this with the system. The libraries read what it was from our own key (shims/common/RequiredVersion.h).
 static void lowerMinimum(NSString *bundle, NSString *system) {
     NSString *path = [bundle stringByAppendingPathComponent:@"Info.plist"]; NSPropertyListFormat format = NSPropertyListBinaryFormat_v1_0;
@@ -1711,6 +1729,11 @@ static void lowerMinimum(NSString *bundle, NSString *system) {
         if (!info[@"EncoreMinimumOSVersion"]) info[@"EncoreMinimumOSVersion"] = info[@"MinimumOSVersion"];
         info[@"MinimumOSVersion"] = system;
     }
+    NSDictionary *glass = ELGlassChoice();                      // which engine paints Liquid Glass, and which iOS the app is told it runs on
+    info[kELGlassInfoEngine] = glass[kELGlassEngineKey];
+    NSString *reported = text(glass[kELGlassVersionKey]);
+    if (reported.length && ![reported isEqual:@"auto"]) info[kELGlassInfoVersion] = reported;
+    else [info removeObjectForKey:kELGlassInfoVersion];
     [info removeObjectForKey:@"UISupportedDevices"];            // the App Store names the one model it was made for
     data = [NSPropertyListSerialization dataWithPropertyList:info format:format options:0 error:nil];
     if (!data) fail(@"cannot write %@", path);
@@ -2267,6 +2290,13 @@ static NSString *serve(NSString *identifier, NSString *action) {
         return file;
     }
     if ([action isEqual:@"discard"]) { discardKept(a); return nil; }
+    if ([action isEqual:@"glass"]) {                         // the choice changed: the app follows it from its next start
+        if (conditionOf(a) != Patched) fail(@"%@ is not patched", a.name);
+        writeGlassKeys(a.path);
+        for (NSString *extension in extensionsOf(a.path)) writeGlassKeys([a.path stringByAppendingPathComponent:extension]);
+        say(@"%@: glass engine %@, told iOS %@", a.name, ELGlassChoice()[kELGlassEngineKey], ELGlassChoice()[kELGlassVersionKey]);
+        return nil;
+    }
     if ([action isEqual:@"libraries"]) {
         if (conditionOf(a) != Patched || !record || !describes(record, a)) fail(@"%@ is not patched", a.name);
         if (!kEmbeds || ![record[@"embedded"] count]) fail(@"%@ has no libraries of Encore Lite in it", a.name);
@@ -2311,7 +2341,7 @@ static bool serveRequests() {
     for (NSString *identifier in requests()) @autoreleasepool {
         NSString *action = requestFor(identifier);
         remove([kChoices stringByAppendingPathComponent:identifier]);       // first, so that a request that ends badly is not repeated
-        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant"] containsObject:action]) continue;
+        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant", @"glass"] containsObject:action]) continue;
         say(@"%@: asked for: %@", identifier, action);
         NSString *error = @"", *file = nil; any = true;
         try { file = serve(identifier, action); } catch (const Stopped &) { publishNow(); continue; } catch (const std::exception &e) { error = @(e.what()) ?: @"unknown error"; say(@"%@: %@", identifier, error); }

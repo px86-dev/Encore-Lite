@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- No Bundles on purpose: the dylib goes into every app and decides by the app's own Info.plist (EncoreGlassEngine). An app that was not
+       patched, SpringBoard and every daemon return from its constructor before a class is registered. -->
+  <key>Filter</key>
+  <dict/>
+</dict>
+</plist>

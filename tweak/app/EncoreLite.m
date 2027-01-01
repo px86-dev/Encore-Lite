@@ -27,6 +27,7 @@
 #include <unistd.h>
 #include <zlib.h>
 #import "../Localization.h"
+#import "../GlassChoice.h"
 #import "DecryptDay.h"
 #import "Install.h"
 #include <dlfcn.h>
@@ -1185,15 +1186,28 @@ static NSString *dayOf(NSDate *date) { return [date isKindOfClass:NSDate.class] 
 @end
 
 typedef NS_ENUM(NSInteger, Tab) { TabApps, TabTroubleshooting, TabSettings };
-enum { SectionOff, SectionFile, SectionNewer, SectionUpdateAll, SectionApps, SectionSwitch, SectionDecryptDay, SectionUpdates, SectionHide, SectionFiles, SectionLogs };
+enum { SectionOff, SectionFile, SectionNewer, SectionUpdateAll, SectionApps, SectionSwitch, SectionDecryptDay, SectionUpdates, SectionHide, SectionFiles, SectionLogs, SectionGlass };
 static NSArray<NSNumber *> *sectionsOf(Tab tab) {
     return tab == TabApps ? @[@(SectionOff), @(SectionFile), @(SectionNewer), @(SectionUpdateAll), @(SectionApps)]
-        : tab == TabSettings ? @[@(SectionSwitch), @(SectionUpdates), @(SectionHide), @(SectionDecryptDay)] : @[@(SectionFiles), @(SectionLogs)];
+        : tab == TabSettings ? @[@(SectionSwitch), @(SectionUpdates), @(SectionHide), @(SectionDecryptDay), @(SectionGlass)] : @[@(SectionFiles), @(SectionLogs)];
 }
 static NSString *const kShowNative = @"ShowNativeApps";         // in this app's own settings; hidden unless it is set
 static BOOL hidesNative(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:kShowNative]; }
 
 static NSString *const kClear = @"logs";    // a request without an app
+
+// ---- Liquid Glass (tweak/GlassChoice.h): which engine paints it, and which iOS a patched app is told it runs on
+static NSString *glassEngineName(void) {
+    NSString *engine = ELGlassChoice()[kELGlassEngineKey];
+    if ([engine isEqual:@"liquidglass"]) return EL(@"glass.engine.liquidglass");
+    if ([engine isEqual:@"liquidass"]) return EL(@"glass.engine.liquidass");
+    if ([engine isEqual:@"off"]) return EL(@"glass.engine.off");
+    return EL(@"glass.engine.auto");
+}
+static NSString *glassVersionName(void) {
+    NSString *version = ELGlassChoice()[kELGlassVersionKey];
+    return [version isEqual:@"auto"] ? EL(@"glass.version.auto") : version;
+}
 // All three tabs.
 @interface EncoreController : UITableViewController <UIDocumentPickerDelegate, UISearchResultsUpdating>
 @property (nonatomic) Tab part;
@@ -1466,6 +1480,67 @@ static NSString *const kClear = @"logs";    // a request without an app
     [self reload];
 }
 
+// ---- Liquid Glass: the engine that paints what an app asks for, and the iOS it is told it runs on (tweak/GlassChoice.h)
+- (void)chooseGlassEngine {
+    NSArray<NSString *> *values = @[@"auto", @"liquidglass", @"liquidass", @"off"];
+    NSArray<NSString *> *names = @[EL(@"glass.engine.auto"), EL(@"glass.engine.liquidglass"), EL(@"glass.engine.liquidass"), EL(@"glass.engine.off")];
+    NSString *now = ELGlassChoice()[kELGlassEngineKey];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:EL(@"glass.engine") message:EL(@"glass.engine.hint")
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSUInteger i = 0; i < values.count; i++) {
+        NSString *value = values[i];
+        [sheet addAction:[UIAlertAction actionWithTitle:[value isEqual:now] ? [names[i] stringByAppendingString:@" ✓"] : names[i]
+                                                  style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self setGlassEngine:value]; }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:EL(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;                     // iPad
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    [[self front] presentViewController:sheet animated:YES completion:nil];
+}
+- (void)setGlassEngine:(NSString *)engine {
+    NSString *problem = ELGlassChoiceWrite(engine, ELGlassChoice()[kELGlassVersionKey]);
+    if (problem) { [self tell:EL(@"error.setting") because:problem]; return; }
+    [self applyGlass];
+}
+- (void)chooseGlassVersion {
+    NSString *now = ELGlassChoice()[kELGlassVersionKey];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:EL(@"glass.version") message:EL(@"glass.version.hint")
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = [now isEqual:@"auto"] ? @"" : now;
+        field.placeholder = @"26.0";
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"glass.version.auto") style:UIAlertActionStyleDefault
+                                              handler:^(UIAlertAction *action) { [self setGlassVersion:@"auto"]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:EL(@"ok") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *input = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!input.length) { [self setGlassVersion:@"auto"]; return; }
+        static NSRegularExpression *pattern;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ pattern = [NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,2}(\\.[0-9]{1,2}){0,2}$" options:0 error:nil]; });
+        if (![pattern numberOfMatchesInString:input options:0 range:NSMakeRange(0, input.length)]) { [self tell:EL(@"glass.version.bad") because:input]; return; }
+        [self setGlassVersion:input];
+    }]];
+    [[self front] presentViewController:alert animated:YES completion:nil];
+}
+- (void)setGlassVersion:(NSString *)version {
+    NSString *problem = ELGlassChoiceWrite(ELGlassChoice()[kELGlassEngineKey], version);
+    if (problem) { [self tell:EL(@"error.setting") because:problem]; return; }
+    [self applyGlass];
+}
+// One file holds the choice; encore-patch copies it into each app that is patched already, without patching them again. An app reads it when
+// it starts, so one that is open keeps the glass it was started with.
+- (void)applyGlass {
+    NSInteger told = 0;
+    for (NSDictionary *app in _apps) if ([@[@"patched", @"outdated"] containsObject:text(app[@"state"])] && [app[@"id"] length]) {
+        if (ask(app[@"id"], @"glass")) continue;
+        _asked[app[@"id"]] = NSDate.date; told++;
+    }
+    [self reload];
+    if (!told) [self tell:EL(@"glass") because:EL(@"glass.told.none")];
+}
+
 // What a row says about an app.
 - (NSString *)describe:(NSDictionary *)app color:(UIColor **)color {
     NSString *identifier = app[@"id"], *state = text(app[@"state"]);
@@ -1509,6 +1584,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         case SectionNewer: return _switch.on;
         case SectionApps: return MAX((NSInteger)_rows.count, 1);
         case SectionDecryptDay: return hasDecryptDay();
+        case SectionGlass: return 2;                       // engine, version
         case SectionFiles: return 2;
         case SectionLogs: return 4;
         default: return 1;
@@ -1534,6 +1610,7 @@ static NSString *const kClear = @"logs";    // a request without an app
         return hint.length ? hint : nil;
     }
     if (section == SectionDecryptDay) return _decryptDay.on ? EL(@"store.downloads.on") : EL(@"store.downloads.off");
+    if (section == SectionGlass) return EL(@"glass.hint");
     if (section == SectionUpdates) return _updates.on ? EL(@"updates.on")
         : EL(@"updates.off");
     return _switch.on ? EL(@"store.enabled")
@@ -1570,6 +1647,12 @@ static NSString *const kClear = @"logs";    // a request without an app
     } else if (kind == SectionUpdates) {
         content.text = EL(@"updates");
         cell.accessoryView = _updates;
+    } else if (kind == SectionGlass) {
+        content = [UIListContentConfiguration valueCellConfiguration];
+        content.text = at.row ? EL(@"glass.version") : EL(@"glass.engine");
+        content.secondaryText = at.row ? glassVersionName() : glassEngineName();
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (kind == SectionFiles && at.row == 1) {
         content = [UIListContentConfiguration valueCellConfiguration];
         content.text = EL(@"versions"); content.secondaryText = [NSString stringWithFormat:@"%lu", (unsigned long)VersionsController.updated.count];
@@ -1630,6 +1713,7 @@ static NSString *const kClear = @"logs";    // a request without an app
     const NSInteger kind = [self kind:at.section];
     if (kind == SectionLogs && at.row == 0) [self.navigationController pushViewController:[LogController new] animated:YES];
     if (kind == SectionNewer) [self.navigationController pushViewController:[NewerController new] animated:YES];
+    if (kind == SectionGlass) { if (at.row) [self chooseGlassVersion]; else [self chooseGlassEngine]; }
     if (kind == SectionFile) [self chooseFile];
     if (kind == SectionOff) self.tabBarController.selectedIndex = TabSettings;
     if (kind == SectionFiles) [self.navigationController pushViewController:at.row == 1 ? [VersionsController new] : [StoredController new] animated:YES];
