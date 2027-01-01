@@ -8,6 +8,7 @@
 // OfferButton is a plain UIView whose taps the App Store handles elsewhere, so a tap recognizer on the button takes them first.
 #import "../DecryptDayMode.h"
 #import "../PatchedApps.h"
+#import "../Places.h"
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "../Localization.h"
@@ -19,7 +20,7 @@
 #include <os/log.h>
 #include <unistd.h>
 
-static NSString *const kSpoofOff    = @"/private/var/tmp/encore-installer.off";
+#define kSpoofOff EL_OFF_FILE
 
 // ---- installed apps ----
 
@@ -82,7 +83,7 @@ static void readInstalledApps(void) {
 // The App Store is done with an app when it is installed. One for a newer iOS is patched after that, and would not open: the button's ring
 // is not full until encore-patch says that nothing is left to do ("settled", publish in patcher/main.mm). That names the copy, by its path: an
 // update has another one. The files of the app itself may be out of reach here.
-static NSString *const kLaunchState = @"/private/var/tmp/encore-launch.plist";
+#define kLaunchState EL_LAUNCH_STATE
 static NSString *plainPath(NSString *path) { return [path hasPrefix:@"/private/"] ? [path substringFromIndex:8] : path; }
 
 typedef enum { Unknown, Ready, NotReady } Readiness;

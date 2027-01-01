@@ -1,10 +1,11 @@
 #import "../Localization.h"
+#import "../Places.h"
 #import "DecryptDay.h"
 #import <WebKit/WebKit.h>
 
 static NSString *const kDecryptUA =
     @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-static NSString *const kDecryptLog = @"/private/var/tmp/encore-decrypt.log";
+#define kDecryptLog ELShared(@"encore-decrypt.log")
 
 static void dlog(NSString *fmt, ...) {
     va_list ap;
@@ -469,7 +470,7 @@ static NSString *cborPayloadCSV(NSString *appID, NSString *version) {
         NSNumber *size = [[NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil] objectForKey:NSFileSize];
         dlog(@"downloaded bytes=%@ zip=%d head=%.160@", size, isZip, head ? [[NSString alloc] initWithData:[head subdataWithRange:NSMakeRange(0, MIN(head.length, 160))] encoding:NSISOLatin1StringEncoding] : @"");
         if (status == 200 && isZip) {
-            NSString *dir = @"/private/var/tmp/encore-downloads";
+            NSString *dir = EL_DOWNLOADS;
             [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
             NSString *name = url.lastPathComponent;
             if (!name.length || [name isEqualToString:@"/"]) name = [self->_appStoreID stringByAppendingString:@".ipa"];

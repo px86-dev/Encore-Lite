@@ -76,7 +76,7 @@ def main():
         TWEAKS + 'EncoreLaunch.plist': ((ROOT / 'tweak/launch/EncoreLaunch.plist').read_bytes(), 0o644),
         'Library/LaunchDaemons/dev.encore.patch.plist': (build.job(
             'dev.encore.patch', ['/usr/bin/encore-patch', 'auto'],
-            WatchPaths=['/rootfs/var/containers/Bundle/Application', '/rootfs/private/var/tmp/encore-choices'],
+            WatchPaths=['/rootfs/var/containers/Bundle/Application', '/private/var/tmp/encore-choices'],
             StartInterval=1800, ProcessType='Interactive', EnablePressuredExit=False,
             StandardOutPath='/var/log/encore-patch.log', StandardErrorPath='/var/log/encore-patch.log',
             EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644),

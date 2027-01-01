@@ -3,6 +3,7 @@
 // decrypted on the device by encore-patch (hermes). The control app writes it; EncoreStore (the buttons), EncoreInstaller
 // (the reported version) and Install.m read it. It lives in /private/var/tmp so every process can read it. Before 0.5.8
 // this was a three-way choice (off / newest only / all); on-device v5 decrypt made the per-app distinction unnecessary.
+// Nothing writes it while decrypt.day is off for everyone. When that ends it belongs in ELShared (Places.h), for RootHide.
 #pragma once
 #include <stdlib.h>
 #include <unistd.h>

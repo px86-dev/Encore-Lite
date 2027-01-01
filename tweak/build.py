@@ -42,7 +42,7 @@ SUPPORT = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip
 UIKIT = ('-iframework', SUPPORT + 'System/Library/Frameworks', '-isystem', SUPPORT + 'usr/include', '-framework', 'UIKit')
 TIME = 1797984000      # fixed, so the same inputs give the same package
 # architecture -> its number in patcher/main.mm, where its files are, whether the libraries are copied into the apps, and how its launchd
-# jobs name one of iOS's own files (RootHide's tools take every path inside the jailbreak's folder).
+# jobs name one of iOS's own files (RootHide's tools take every path inside the jailbreak's folder, where encore-choices is too: Places.h).
 JAILBREAKS = {'iphoneos-arm': (0, '', False, ''), 'iphoneos-arm64': (1, '/var/jb', True, ''), 'iphoneos-arm64e': (2, '', True, '/rootfs')}
 COMPAT = '/usr/lib/EncoreApps16.dylib'
 TWEAKS = 'Library/MobileSubstrate/DynamicLibraries/'
@@ -212,7 +212,7 @@ def components(jailbreak, patcher, installer, launch, store, cellular, decrypt_v
     files[jobs % 'dev.encore.widget-memory'] = (job('dev.encore.widget-memory', [root + '/usr/libexec/encore-lite/widget-memory'],
                                                     KeepAlive={'SuccessfulExit': False}), 0o644)
     files[jobs % 'dev.encore.patch'] = (job(
-        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', system + '/private/var/tmp/encore-choices'], StartInterval=1800,
+        'dev.encore.patch', [root + '/usr/bin/encore-patch', 'auto'], WatchPaths=[system + '/var/containers/Bundle/Application', '/private/var/tmp/encore-choices'], StartInterval=1800,
         ProcessType='Interactive', EnablePressuredExit=False, StandardOutPath=root + '/var/log/encore-patch.log',
         StandardErrorPath=root + '/var/log/encore-patch.log',
         EnvironmentVariables={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'}), 0o644)

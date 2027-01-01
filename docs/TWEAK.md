@@ -12,6 +12,11 @@ The repository also carries ElleKit, so that Sileo can install it as a dependenc
 with its license. It carried AppSync Unified too until 0.2.0. Other repositories have the same files under another package name
 (CyPwn's is `xyz.cypwn.appsyncunified`), and dpkg refuses to install ours over them. The package accepts any of those names.
 
+The hooks, `encore-patch` and the control app share a few files in `/private/var/tmp`, all named `encore-…` ([Places.h](../tweak/Places.h)). On RootHide they are
+in the `var/tmp` of the jailbreak's own folder instead: read `/private/var/tmp` below as that one. In a RootHide shell it has the same name. `appstored`
+may read that folder, and not the phone's own `/private/var/tmp`, so there it also sees when `encore-installer.off` is on. Versions up to 0.6.5 left them in the phone's own folder (`/rootfs/private/var/tmp` in that shell); the update moves the settings and removes
+the rest. Removing the package removes them on every jailbreak.
+
 ## Checking the iOS version
 
 If Sileo reports an unmet `firmware (<< 17.0)` dependency with 0.4.13, check the iOS version in Settings → General → About

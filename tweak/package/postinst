@@ -4,6 +4,17 @@
 PATH="@ROOT@/usr/bin:@ROOT@/bin:@ROOT@/usr/sbin:@ROOT@/sbin:$PATH"
 [ "$1" = configure ] || [ "$1" = triggered ] || exit 0
 mkdir -p @ROOT@/var/log
+# RootHide: /rootfs has the phone's own files. Until 0.6.5 ours were there, outside of the jailbreak's folder (Places.h): take over what the user chose
+# and the apps that still wait, and leave nothing behind.
+old=/rootfs/private/var/tmp new=/private/var/tmp
+if [ "@ARCHITECTURE@" = iphoneos-arm64e ] && [ -d "$old" ]; then
+    mkdir -p "$new/encore-choices"
+    for name in encore-installer.off encore-decrypted encore-choices/.manual; do
+        [ ! -e "$old/$name" ] || [ -e "$new/$name" ] || mv "$old/$name" "$new/$name"
+    done
+    rm -rf "$old"/encore-installer.off "$old"/encore-decryptday.on "$old"/encore-decrypt.log "$old"/encore-launch.plist "$old"/encore-decrypted \
+        "$old"/encore-choices "$old"/encore-exports "$old"/encore-downloads "$old"/encore-patch-*
+fi
 # An app that failed three times is left alone. This version may do better.
 rm -f @STATE@/failures.plist @STATE@/network-allowed        # the second is of 0.5.3 and before
 # EncoreCellular is only for iOS 16; iOS 15 has no widget memory helper yet.

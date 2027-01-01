@@ -136,7 +136,7 @@ static double filled(EncoreLook *one) { return one->waits ? kDownload : 1; }
 // others are done a little earlier than it looked.
 static BOOL sharesRing(id icon) {
     NSString *identifier = get(icon, "applicationBundleID");
-    return [identifier isKindOfClass:NSString.class] && identifier.length && !ELAppleIdentifier(identifier) && access("/private/var/tmp/encore-installer.off", F_OK);
+    return [identifier isKindOfClass:NSString.class] && identifier.length && !ELAppleIdentifier(identifier) && access(EL_OFF_FILE.fileSystemRepresentation, F_OK);
 }
 static BOOL has(const char *cls, const char *name) { return class_getInstanceMethod(objc_getClass(cls), sel_registerName(name)) != NULL; }
 static void hookIcons(void) {

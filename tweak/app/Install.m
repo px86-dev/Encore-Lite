@@ -1,6 +1,7 @@
 #import "../AppleApps.h"
 #import "../DecryptDayMode.h"
 #import "../Localization.h"
+#import "../Places.h"
 #import "Install.h"
 #include <fcntl.h>
 #include <objc/message.h>
@@ -108,7 +109,7 @@ static NSString *text(id value) { return [value isKindOfClass:NSString.class] ? 
 
 // While this file exists, encore-patch has not made the app ready and EncoreLaunch does not let it start (launch/Waiting.h).
 // It has the path of the installed copy that the new one replaces.
-static NSString *markOf(NSString *identifier) { return [@"/private/var/tmp/encore-decrypted" stringByAppendingPathComponent:identifier]; }
+static NSString *markOf(NSString *identifier) { return [EL_MARKS stringByAppendingPathComponent:identifier]; }
 
 static NSString *installedPath(NSString *identifier) {
     NSString *base = @"/private/var/containers/Bundle/Application";

@@ -134,13 +134,15 @@ static NSString *const kEmbeddedShort = @"Frameworks/e";                   // a 
 static const uint64_t kHeaderLimit = 16384;                                // of a program: iOS 16 refuses longer ones with EBADEXEC on some phones
 static NSString *sEmbedded = kEmbedded;                                    // where rewriteApp has apps load them from; exportApp uses the short folder
 static NSString *const kMarkers = @"encore27/show-jailbreak";              // next to EncoreApps16 (shims/mobile/JailbreakHiding.m)
-static NSString *const kWork = onPhone(@"/private/var/tmp");
+// This program's temporary files, and what it shares with the hooks and the control app (Places.h). On RootHide in the jailbreak's folder,
+// like all else that belongs to it.
+static NSString *const kWork = ENCORE_JAILBREAK == ENCORE_ROOTHIDE ? jailbreakPath(@"/var/tmp") : onPhone(@"/private/var/tmp");
 static NSString *const kApps = onPhone(@"/var/containers/Bundle/Application");
 static NSString *const kPatchedList = jailbreakPath(EL_PATCHED_FILE);      // read by EncoreInstaller in appstored, and others: PatchedApps.h
-static NSString *const kLaunchState = onPhone(@"/private/var/tmp/encore-launch.plist");    // read by EncoreLaunch in SpringBoard: launch/Waiting.h
+static NSString *const kLaunchState = [kWork stringByAppendingPathComponent:@"encore-launch.plist"];    // read by EncoreLaunch in SpringBoard: launch/Waiting.h
 // The control app (tweak/app/EncoreLite.m) asks for something by leaving a file here, named after the app (serveRequests). launchd
 // starts this program when one appears.
-static NSString *const kChoices = onPhone(@"/private/var/tmp/encore-choices");
+static NSString *const kChoices = [kWork stringByAppendingPathComponent:@"encore-choices"];
 static NSString *const kLog = jailbreakPath(@"/var/log/encore-patch.log");              // where launchd puts what `auto` says
 static bool sAuto = false;
 
@@ -732,7 +734,7 @@ static NSDictionary *recordOf(NSString *identifier) { return [NSDictionary dicti
 
 // A file for each app that waits, created by the control app before it installs the app. It has the path of the copy that is being
 // replaced, if there is one: that copy does not wait. launch/Waiting.h reads it too.
-static NSString *waitingMark(NSString *identifier) { return [onPhone(@"/private/var/tmp/encore-decrypted") stringByAppendingPathComponent:identifier]; }
+static NSString *waitingMark(NSString *identifier) { return [[kWork stringByAppendingPathComponent:@"encore-decrypted"] stringByAppendingPathComponent:identifier]; }
 static bool marked(NSString *identifier, NSString *path) {
     NSString *replaced = [NSString stringWithContentsOfFile:waitingMark(identifier) encoding:NSUTF8StringEncoding error:nil];
     return replaced && ![replaced.stringByStandardizingPath isEqual:path.stringByStandardizingPath];
@@ -1688,7 +1690,7 @@ static void patchApp(const App &a, bool settle = false) {
 // An IPA of an app that runs without this package: decrypted, rewritten, with the libraries in it. They are in Frameworks/e, here a real folder:
 // not every tool that signs IPAs keeps links. What only the package can do is missing there: the function hooks need a jailbreak (without them
 // some apps end, see shims/mobile/HookNotice.c), and so do EncoreCellular and the widgets' memory limit.
-static NSString *const kExports = onPhone(@"/private/var/tmp/encore-exports");      // the control app shares the file from here, and removes it
+static NSString *const kExports = [kWork stringByAppendingPathComponent:@"encore-exports"];      // the control app shares the file from here, and removes it
 static NSString *const kUIKit = jailbreakPath(@"/Library/MobileSubstrate/DynamicLibraries/EncoreUIKit16.dylib");
 
 // Only what the app itself had. What signingFor adds is for jailbreaks: TrollStore refuses some of it, and no certificate has it.
