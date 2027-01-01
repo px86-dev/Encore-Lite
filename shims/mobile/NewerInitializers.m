@@ -35,8 +35,15 @@ static id imageWithLocale(id self, SEL _cmd, NSLocale *locale) { return [UIImage
 static id noTraitsForObject(Class self, SEL _cmd, id value) { return [UITraitCollection new]; }
 static id noTraitsForInteger(Class self, SEL _cmd, NSInteger value) { return [UITraitCollection new]; }
 
+#if ENCORE_SYSTEM == 17
+extern NSAttributedString *encoreStringWithGlyph17(id object, NSDictionary *attributes);
+static id stringWithGlyph(Class self, SEL _cmd, id glyph, NSDictionary *attributes) {
+    return encoreStringWithGlyph17(glyph, attributes);
+}
+#else
 // There are no glyphs of this kind before iOS 18.
 static id stringWithGlyph(Class self, SEL _cmd, id glyph, NSDictionary *attributes) { return [[self alloc] initWithString:@"" attributes:attributes]; }
+#endif
 
 // The newer duration says how fast the spring feels, the older one when it has come to rest.
 static void animateSpring(id self, SEL _cmd, NSTimeInterval duration, CGFloat bounce, CGFloat velocity, NSTimeInterval delay,

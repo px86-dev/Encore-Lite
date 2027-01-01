@@ -155,12 +155,25 @@ extension CustomHoverEffect where Self == HighlightHoverEffect {
 }
 
 extension MatchedTransitionSourceConfiguration {
-    public func background<S: ShapeStyle>(_ style: S) -> some MatchedTransitionSourceConfiguration { self }
-    public func clipShape<S: Shape>(_ shape: S) -> some MatchedTransitionSourceConfiguration { self }
+    public func background<S: ShapeStyle>(_ style: S) -> some MatchedTransitionSourceConfiguration { encoreChanging { $0.fill = AnyShapeStyle(style) } }
+    public func clipShape<S: Shape>(_ shape: S) -> some MatchedTransitionSourceConfiguration {
+#if !ENCORE_IOS15
+        encoreChanging { $0.mask = AnyShape(shape) }
+#else
+        self
+#endif
+    }
     public func shadow(color: Color = Color(.sRGBLinear, white: 0, opacity: 0.33), radius: CGFloat, x: CGFloat = 0, y: CGFloat = 0)
-        -> some MatchedTransitionSourceConfiguration { self }
+        -> some MatchedTransitionSourceConfiguration {
+        encoreChanging {
+            $0.shade = color
+            $0.radius = max(0, radius)
+            $0.x = x
+            $0.y = y
+        }
+    }
     @_silgen_name("$s7SwiftUI36MatchedTransitionSourceConfigurationPAAE10backgroundyQrAA5ColorVF")
-    public func encoreBackground(_ color: Color) -> some MatchedTransitionSourceConfiguration { self }
+    public func encoreBackground(_ color: Color) -> some MatchedTransitionSourceConfiguration { encoreChanging { $0.fill = AnyShapeStyle(color) } }
 }
 
 // Apps have the exact type of this result compiled in (it is inlinable in Apple's interface), so it must be this one.

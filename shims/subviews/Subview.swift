@@ -441,7 +441,10 @@ extension View {
     @ViewBuilder
     @_silgen_name("$s7SwiftUI4ViewPAAE11hoverEffect_9isEnabledQrqd___SbtAA011CustomHoverE0Rd__lF")
     public func encoreHover<H: CustomHoverEffect>(_ effect: H, isEnabled: Bool) -> some View {
-        if isEnabled { hoverEffect(HoverEffect.automatic) } else { self }
+        if isEnabled {
+            let native: HoverEffect = effect is LiftHoverEffect ? .lift : effect is HighlightHoverEffect ? .highlight : .automatic
+            hoverEffect(native)
+        } else { self }
     }
 }
 
@@ -694,6 +697,12 @@ private struct ScrollVisibilityReader: UIViewRepresentable {
             if window != nil {
                 var parent = superview
                 while let view = parent {
+                    observations.append(view.observe(\.isHidden) { [weak self] _, _ in
+                        DispatchQueue.main.async { self?.schedule() }
+                    })
+                    observations.append(view.observe(\.alpha) { [weak self] _, _ in
+                        DispatchQueue.main.async { self?.schedule() }
+                    })
                     if view is UIScrollView || view.clipsToBounds {
                         observations.append(view.observe(\.bounds) { [weak self] _, _ in
                             DispatchQueue.main.async { self?.schedule() }
@@ -725,6 +734,7 @@ private struct ScrollVisibilityReader: UIViewRepresentable {
             var clipped = area.intersection(window.bounds)
             var parent = superview
             while let view = parent {
+                if view.isHidden || view.alpha <= 0 { return false }
                 if view is UIScrollView || view.clipsToBounds {
                     clipped = clipped.intersection(view.convert(view.bounds, to: window))
                 }
@@ -835,41 +845,122 @@ public struct ContentUnavailableView<Label: View, Description: View, Actions: Vi
     }
 }
 
-// iOS 16 presents the same destination with its ordinary navigation animation.
-// Supply real value metadata and witnesses even when a zoom effect is absent.
+// Preserve the source identity across navigation. UIKit owns interactive dismissal.
 public protocol NavigationTransition {}
 public struct AutomaticNavigationTransition: NavigationTransition, Sendable { public init() {} }
 extension NavigationTransition where Self == AutomaticNavigationTransition { public static var automatic: AutomaticNavigationTransition { .init() } }
-public struct ZoomNavigationTransition: NavigationTransition {}
+public struct ZoomNavigationTransition: NavigationTransition {
+    fileprivate let source: AnyHashable
+    fileprivate let namespace: Namespace.ID
+}
 
 extension NavigationTransition where Self == ZoomNavigationTransition {
     @_silgen_name("$s7SwiftUI20NavigationTransitionPA2A04ZoomcD0VRszrlE4zoom8sourceID2inAEqd___AA9NamespaceV0H0VtSHRd__lFZ")
     public static func zoom<ID: Hashable>(sourceID: ID, in namespace: Namespace.ID) -> ZoomNavigationTransition {
-        ZoomNavigationTransition()
+        ZoomNavigationTransition(source: AnyHashable(sourceID), namespace: namespace)
     }
 }
 
 public protocol MatchedTransitionSourceConfiguration {}
 public struct EmptyMatchedTransitionSourceConfiguration: MatchedTransitionSourceConfiguration {}
 
+// Keep the application view in the hierarchy. Erase the shape and style,
+// never the view itself, so adjusting the appearance keeps its state.
+struct EncoreSourceStyle: MatchedTransitionSourceConfiguration, ViewModifier {
+    var fill: AnyShapeStyle?
+#if !ENCORE_IOS15
+    var mask: AnyShape?
+#endif
+    var shade: Color = .clear
+    var radius: CGFloat = 0
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let painted = content.background { if let fill { Rectangle().fill(fill) } }
+#if !ENCORE_IOS15
+        return Group {
+            if let mask { painted.clipShape(mask) } else { painted }
+        }.shadow(color: shade, radius: radius, x: x, y: y)
+#else
+        return painted.shadow(color: shade, radius: radius, x: x, y: y)
+#endif
+    }
+}
+
+extension MatchedTransitionSourceConfiguration {
+    func encoreChanging(_ update: (inout EncoreSourceStyle) -> Void) -> EncoreSourceStyle {
+        var style = self as? EncoreSourceStyle ?? EncoreSourceStyle()
+        update(&style)
+        return style
+    }
+}
+
+private struct EncoreZoomTarget17: ViewModifier {
+    let zoom: ZoomNavigationTransition
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var arrived = SwiftUI.State(initialValue: false)
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduced {
+            content.transition(.opacity)
+        } else {
+            // Release the geometry link after insertion. Keeping a destination
+            // tied to a still-visible row would permanently shrink its frame.
+            content.matchedGeometryEffect(id: zoom.source, in: zoom.namespace,
+                    properties: arrived.wrappedValue ? [] : .frame, isSource: false)
+                .transition(.scale(scale: 0.94).combined(with: .opacity))
+                .onAppear {
+                    withAnimation(.easeOut(duration: 0.28)) { arrived.wrappedValue = true }
+                }
+        }
+    }
+}
+
 extension MatchedTransitionSourceConfiguration {
     @_silgen_name("$s7SwiftUI36MatchedTransitionSourceConfigurationPAAE9clipShapeyQrAA16RoundedRectangleVF")
-    public func encoreRoundClip(_ shape: RoundedRectangle) -> some MatchedTransitionSourceConfiguration { self }
+    public func encoreRoundClip(_ shape: RoundedRectangle) -> some MatchedTransitionSourceConfiguration {
+#if !ENCORE_IOS15
+        encoreChanging { $0.mask = AnyShape(shape) }
+#else
+        self
+#endif
+    }
 }
 
 extension View {
     @_silgen_name("$s7SwiftUI4ViewPAAE20navigationTransitionyQrqd__AA010NavigationE0Rd__lF")
     public func encoreNavigationTransition<T: NavigationTransition>(_ transition: T) -> some View {
-        background(GalleryHeaderProbe().allowsHitTesting(false))
+        Group {
+            if #available(iOS 17.0, *) {
+                if let zoom = transition as? ZoomNavigationTransition {
+                    modifier(EncoreZoomTarget17(zoom: zoom))
+                } else {
+                    self
+                }
+            } else {
+                background(GalleryHeaderProbe().allowsHitTesting(false))
+            }
+        }
     }
 
     @_silgen_name("$s7SwiftUI4ViewPAAE23matchedTransitionSource2id2in13configurationQrqd___AA9NamespaceV2IDVqd_0_AA012EmptyMatchedeF13ConfigurationVXEtSHRd__AA0mefN0Rd_0_r0_lF")
     public func encoreConfiguredSource<ID: Hashable, C: MatchedTransitionSourceConfiguration>(
         id: ID, in namespace: Namespace.ID, configuration: (EmptyMatchedTransitionSourceConfiguration) -> C
-    ) -> some View { self }
+    ) -> some View {
+        let source = configuration(EmptyMatchedTransitionSourceConfiguration())
+        return Group {
+            if let style = source as? EncoreSourceStyle {
+                modifier(style)
+            } else {
+                self
+            }
+        }.matchedGeometryEffect(id: AnyHashable(id), in: namespace)
+    }
 
     @_silgen_name("$s7SwiftUI4ViewPAAE23matchedTransitionSource2id2inQrqd___AA9NamespaceV2IDVtSHRd__lF")
-    public func encoreMatchedSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View { self }
+    public func encoreMatchedSource<ID: Hashable>(id: ID, in namespace: Namespace.ID) -> some View {
+        matchedGeometryEffect(id: AnyHashable(id), in: namespace)
+    }
 }
 
 // The SwiftUI shape arrived one release after the underlying Core Graphics
@@ -952,8 +1043,6 @@ extension View {
     }
     @_silgen_name("$s7SwiftUI4ViewPAAE19onScrollPhaseChangeyQryAA0eF0O_AfA0efG7ContextVtcF")
     public func encoreScrollContext(_ action: @escaping (ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void) -> some View {
-        background(GeometryProbe(transform: phase, action: { old, new, scroll in
-            action(old, new, ScrollPhaseChangeContext(geometry: ScrollGeometry(scroll)))
-        }).allowsHitTesting(false))
+        background(GeometryProbe(transform: phase, contextAction: action).allowsHitTesting(false))
     }
 }

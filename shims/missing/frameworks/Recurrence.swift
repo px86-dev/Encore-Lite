@@ -117,7 +117,11 @@ struct EncoreRecurrences: Sequence, Sendable {
             (rule, range, calendar) = (all.rule, all.range, all.rule.calendar)
             // Whole seconds, as the fields of a date are.
             start = Date(timeIntervalSinceReferenceDate: all.start.timeIntervalSinceReferenceDate.rounded(.down))
-            anchor = calendar.dateComponents([.era, .year, .month, .day, .hour, .minute, .second, .weekday, .dayOfYearInEncore], from: start)
+            if #available(iOS 17, macOS 14, *) {
+                anchor = calendar.dateComponents([.era, .year, .month, .isLeapMonth, .day, .hour, .minute, .second, .weekday], from: start)
+            } else {
+                anchor = calendar.dateComponents([.era, .year, .month, .day, .hour, .minute, .second, .weekday], from: start)
+            }
             first = calendar.dateInterval(of: rule.period, for: start)?.start ?? start
             isDone = rule.interval < 1
         }
@@ -188,16 +192,32 @@ struct EncoreRecurrences: Sequence, Sendable {
             // An hour that a change of the clocks leaves out can end up on the next day.
             return calendar.isDate(date, inSameDayAs: day) ? date : nil
         }
+        private func monthParts(_ day: Date) -> DateComponents {
+            if #available(iOS 17, macOS 14, *) {
+                return calendar.dateComponents([.month, .isLeapMonth], from: day)
+            }
+            return calendar.dateComponents([.month], from: day)
+        }
         private func isMonth(_ day: Date) -> Bool {
             guard !rule.months.isEmpty else { return true }
-            let parts = calendar.dateComponents([.month, .isLeapInEncore], from: day)
+            let parts = monthParts(day)
             return rule.months.contains { $0.index == parts.month && $0.isLeap == (parts.isLeapMonth ?? false) }
+        }
+        private func isAnchorMonth(_ day: Date) -> Bool {
+            let parts = monthParts(day)
+            return parts.month == anchor.month && (parts.isLeapMonth ?? false) == (anchor.isLeapMonth ?? false)
+        }
+        private func daysCount(in larger: Calendar.Component, for day: Date) -> Int? {
+            guard let span = calendar.dateInterval(of: larger, for: day) else { return nil }
+            return calendar.dateComponents([.day], from: span.start, to: span.end).day
         }
         private func isWanted(_ day: Date, months: Bool, yearDays: Bool, monthDays: Bool, weeks: Bool, weekdays: Bool) -> Bool {
             if months, !isMonth(day) { return false }
             func holds(_ list: [Int], _ unit: Calendar.Component, in larger: Calendar.Component) -> Bool {
                 guard !list.isEmpty else { return true }
-                guard let place = calendar.ordinality(of: unit, in: larger, for: day), let size = calendar.range(of: unit, in: larger, for: day)?.count else { return false }
+                guard let place = calendar.ordinality(of: unit, in: larger, for: day) else { return false }
+                let size = unit == .day ? daysCount(in: larger, for: day) : calendar.range(of: unit, in: larger, for: day)?.count
+                guard let size, size > 0 else { return false }
                 return list.contains(place) || list.contains(place - size - 1)
             }
             if yearDays, !holds(rule.daysOfTheYear, .day, in: .year) { return false }
@@ -257,23 +277,19 @@ struct EncoreRecurrences: Sequence, Sendable {
             }
             if !rule.daysOfTheYear.isEmpty {
                 let days = pick(year, rule.daysOfTheYear).filter(isMonth)
-                return rule.weekdays.isEmpty ? days : days.filter { isWanted($0, months: false, yearDays: false, monthDays: true, weeks: false, weekdays: true) }
+                return rule.weekdays.isEmpty && rule.daysOfTheMonth.isEmpty ? days : days.filter { isWanted($0, months: false, yearDays: false, monthDays: true, weeks: false, weekdays: true) }
             }
             if rule.months.isEmpty, rule.daysOfTheMonth.isEmpty, !rule.weekdays.isEmpty {
                 return weekdays(among: year)
             }
             var months: [Date] = []
-            for day in year where calendar.component(.day, from: day) == 1 && (rule.months.isEmpty ? calendar.component(.month, from: day) == anchor.month : isMonth(day)) { months.append(day) }
+            for day in year where calendar.component(.day, from: day) == 1 && (rule.months.isEmpty ? isAnchorMonth(day) : isMonth(day)) { months.append(day) }
             return months.flatMap(daysOfMonth)
         }
     }
 }
 private extension Calendar.EncoreRecurrence::RecurrenceRule {
     var period: Calendar.Component { switch frequency { case .minutely: return .minute; case .hourly: return .hour; case .daily: return .day; case .weekly: return .weekOfYear; case .monthly: return .month; case .yearly: return .year } }
-}
-private extension Calendar.Component {
-    static var dayOfYearInEncore: Calendar.Component { .day }
-    static var isLeapInEncore: Calendar.Component { .month }
 }
 private extension Locale.Weekday {
     var encoreNumber: Int { switch self { case .sunday: return 1; case .monday: return 2; case .tuesday: return 3; case .wednesday: return 4; case .thursday: return 5; case .friday: return 6; case .saturday: return 7; @unknown default: return 1 } }

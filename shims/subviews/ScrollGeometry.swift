@@ -1,3 +1,41 @@
+import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+// Signed offset change in points/second. A finger moving up moves the
+// viewport down the content. For programmatic motion use presentation
+// offsets, which change even if the model layer jumps to the destination.
+struct ScrollMotion17 {
+    private var last: (offset: CGPoint, time: TimeInterval)?
+    private var previous: (speed: CGPoint, time: TimeInterval)?
+
+    mutating func sample(_ offset: CGPoint, at time: TimeInterval, finger: CGPoint?, idle: Bool) -> CGPoint? {
+        if idle {
+            last = nil
+            previous = nil
+            return nil
+        }
+        guard offset.x.isFinite, offset.y.isFinite, time.isFinite else { return nil }
+        defer { last = (offset, time) }
+        if let finger, finger.x.isFinite, finger.y.isFinite, (finger.x != 0 || finger.y != 0) {
+            let speed = CGPoint(x: -finger.x, y: -finger.y)
+            previous = (speed, time)
+            return speed
+        }
+        // Layout and gesture KVO may arrive together in one frame. Avoid
+        // deriving an enormous speed from two nearly simultaneous samples.
+        if let last, time - last.time >= 0.001, time - last.time < 0.25, (offset.x != last.offset.x || offset.y != last.offset.y) {
+            let dt = CGFloat(time - last.time)
+            let speed = CGPoint(x: (offset.x - last.offset.x) / dt, y: (offset.y - last.offset.y) / dt)
+            if speed.x.isFinite && speed.y.isFinite { previous = (speed, time) }
+        }
+        guard let previous, time >= previous.time, time - previous.time < 0.25 else { return nil }
+        return previous.speed
+    }
+}
+
+#if !ENCORE_SCROLL_MATH_TEST
 import SwiftUI
 import UIKit
 
@@ -63,7 +101,15 @@ public struct ScrollPhaseChangeContext {
 // A passive background probe observes only scroll geometry. It never replaces
 // the scroll view's delegate or takes part in hit testing.
 final class ScrollProbe: UIView {
-    weak var scroll: UIScrollView?
+    var watchesPhase = false
+    weak var scroll: UIScrollView? {
+        didSet {
+            guard watchesPhase, oldValue !== scroll else { return }
+            oldValue?.panGestureRecognizer.removeTarget(self, action: #selector(panChanged))
+            scroll?.panGestureRecognizer.addTarget(self, action: #selector(panChanged))
+        }
+    }
+    @objc private func panChanged() { requestSample() }
     var handle: ((UIScrollView) -> Void)?
     private var observations: [NSKeyValueObservation] = []
     private var pending = false
@@ -120,17 +166,18 @@ final class ScrollProbe: UIView {
 
     // UIKit may install the backing scroll view after SwiftUI has
     // finished laying out the probe. No geometry observation exists yet
-    // to wake us up. Limit the search to six retries per attachment.
+    // to wake us up. Back off for slow content instead of giving up after
+    // two seconds. All retries end as soon as the view is detached.
     private func retryAttachment() {
-        guard retry == nil, attempts < 6 else { return }
+        guard retry == nil else { return }
         let delay = 32 << attempts
-        attempts += 1
+        attempts = min(attempts + 1, 6)
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.window != nil else { return }
             self.retry = nil
             // A faded sibling can stay attached while the foreground
             // list is installed. Recheck on this bounded timer only.
-            if self.provisional { self.attach() }
+            if self.provisional { self.visibilityChanged = true }
             self.requestSample()
         }
         retry = item
@@ -225,17 +272,20 @@ final class ScrollProbe: UIView {
 
 struct GeometryProbe<Value: Equatable>: UIViewRepresentable {
     let transform: (UIScrollView) -> Value
-    let action: (Value, Value, UIScrollView) -> Void
+    var action: ((Value, Value, UIScrollView) -> Void)? = nil
     var deliverInitial = false
+    var contextAction: ((ScrollPhase, ScrollPhase, ScrollPhaseChangeContext) -> Void)? = nil
     final class Coordinator {
         weak var source: UIScrollView?
         var previous: Value?
         var endCheck: DispatchWorkItem?
+        var motion = ScrollMotion17()
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> ScrollProbe {
         let view = ScrollProbe()
         view.isUserInteractionEnabled = false
+        view.watchesPhase = Value.self == ScrollPhase.self
         return view
     }
     func updateUIView(_ view: ScrollProbe, context: Context) {
@@ -245,16 +295,25 @@ struct GeometryProbe<Value: Equatable>: UIViewRepresentable {
             let old = state.source === scroll ? state.previous : nil
             state.source = scroll
             state.previous = .some(value)
-            if let old {
-                if old != value { action(old, value, scroll) }
+            if let contextAction, let next = value as? ScrollPhase {
+                if old == nil { state.motion = ScrollMotion17() }
+                let point = next == .animating ? (scroll.layer.presentation()?.bounds.origin ?? scroll.contentOffset) : scroll.contentOffset
+                let finger = next == .interacting ? scroll.panGestureRecognizer.velocity(in: scroll) : nil
+                let speed = state.motion.sample(point, at: CACurrentMediaTime(), finger: finger, idle: next == .idle)
+                if let prior = old as? ScrollPhase, prior != next {
+                    let velocity = speed.map { CGVector(dx: $0.x, dy: $0.y) }
+                    contextAction(prior, next, ScrollPhaseChangeContext(geometry: ScrollGeometry(scroll), velocity: velocity))
+                }
+            } else if let old {
+                if old != value { action?(old, value, scroll) }
             } else if deliverInitial {
                 // The scroll view can already have its final size when
                 // the background probe first enters the window.
-                action(value, value, scroll)
+                action?(value, value, scroll)
             }
             if Value.self == ScrollPhase.self {
                 state.endCheck?.cancel()
-                if scroll.isDragging || scroll.isDecelerating || scroll.isTracking {
+                if scroll.isDragging || scroll.isDecelerating || scroll.isTracking || (value as? ScrollPhase) == .animating {
                     let item = DispatchWorkItem { [weak view] in view?.requestSample() }
                     state.endCheck = item
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: item)
@@ -266,9 +325,10 @@ struct GeometryProbe<Value: Equatable>: UIViewRepresentable {
 }
 
 @MainActor func phase(_ scroll: UIScrollView) -> ScrollPhase {
-    if scroll.isDragging { return .interacting }
+    if scroll.isDragging || scroll.panGestureRecognizer.state == .began || scroll.panGestureRecognizer.state == .changed { return .interacting }
     if scroll.isTracking { return .tracking }
     if scroll.isDecelerating { return .decelerating }
     if let layer = scroll.layer.presentation(), layer.bounds.origin != scroll.bounds.origin { return .animating }
     return .idle
 }
+#endif

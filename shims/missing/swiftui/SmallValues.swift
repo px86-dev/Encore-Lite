@@ -1,5 +1,6 @@
 // Values and small functions newer than iOS 16 that have a direct equivalent there.
 import SwiftUI
+import UIKit
 
 extension KeyEquivalent {
     @_silgen_name("$s7SwiftUI13KeyEquivalentV2eeoiySbAC_ACtFZ")
@@ -20,15 +21,23 @@ extension AccessibilityTraits {
 }
 
 extension UIViewRepresentableContext {
-    // The changes are made at once: a SwiftUI animation cannot drive UIKit on iOS 16.
     @MainActor @_silgen_name("$s7SwiftUI26UIViewRepresentableContextV7animate7changes10completionyyyXE_yycSgtF")
     public func encoreAnimate(changes: () -> Void, completion: (() -> Void)?) {
+#if ENCORE_IOS17
+        if let animation = transaction.animation, !transaction.disablesAnimations {
+            UIView.animate(animation, changes: changes, completion: completion)
+        } else {
+            changes()
+            completion?()
+        }
+#else
         changes()
         completion?()
+#endif
     }
 }
 
-// The selection of a text field is not reported or applied: iOS 16's TextField has no place for it.
+// Keep the client's selection representation, including disjoint ranges.
 @available(iOS 18.0, *)
 public struct TextSelection: Equatable, Hashable {
     public enum Indices: Equatable, Hashable {
@@ -42,13 +51,33 @@ public struct TextSelection: Equatable, Hashable {
     public var isInsertion: Bool { if case .selection(let range) = indices { range.isEmpty } else { false } }
 }
 
+// TextField/TextEditor have fixed SwiftUI types. Report the insertion
+// point following a text edit without looking up unrelated first responders.
+// Cursor-only movement still requires native selection support.
+@available(iOS 18.0, *)
+func encoreEditedText17(_ text: Binding<String>, _ selection: Binding<EncoreSwiftUIMissing::TextSelection?>) -> Binding<String> {
+    Binding(get: { text.wrappedValue }, set: { proposed, transaction in
+        let previous = text.wrappedValue
+        let before = selection.wrappedValue
+        text.transaction(transaction).wrappedValue = proposed
+        let accepted = text.wrappedValue
+        guard selection.wrappedValue == before else { return }
+        // Prefer a known replacement range to disambiguate repeated letters.
+        var known: Range<String.Index>?
+        if let before, case .selection(let range) = before.indices { known = range }
+        guard let end = encoreAcceptedInsertion17(previous, accepted, known) else { return }
+        selection.transaction(transaction).wrappedValue = .init(insertionPoint: end)
+    })
+}
+
 @available(iOS 18.0, *)
 extension TextField {
     public init(text: Binding<String>, selection: Binding<TextSelection?>, prompt: Text?, axis: Axis?, @ViewBuilder label: () -> Label) {
+        let edited = encoreEditedText17(text, selection)
 #if ENCORE_IOS15
-        self.init(text: text, prompt: prompt, label: label)
+        self.init(text: edited, prompt: prompt, label: label)
 #else
-        if let axis { self.init(text: text, prompt: prompt, axis: axis, label: label) } else { self.init(text: text, prompt: prompt, label: label) }
+        if let axis { self.init(text: edited, prompt: prompt, axis: axis, label: label) } else { self.init(text: edited, prompt: prompt, label: label) }
 #endif
     }
 }
@@ -82,8 +111,17 @@ extension Color {
 extension UIViewControllerRepresentableContext {
     @MainActor @_silgen_name("$s7SwiftUI36UIViewControllerRepresentableContextV7animate7changes10completionyyyXE_yycSgtF")
     public func encoreAnimate(changes: () -> Void, completion: (() -> Void)?) {
+#if ENCORE_IOS17
+        if let animation = transaction.animation, !transaction.disablesAnimations {
+            UIView.animate(animation, changes: changes, completion: completion)
+        } else {
+            changes()
+            completion?()
+        }
+#else
         changes()
         completion?()
+#endif
     }
 }
 

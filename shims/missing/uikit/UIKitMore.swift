@@ -48,15 +48,63 @@ private func capsule(_ look: UIButton.Configuration) -> UIButton.Configuration {
 extension UIListContentConfiguration {
     public static func header() -> UIListContentConfiguration { .groupedHeader() }
     public static func footer() -> UIListContentConfiguration { .groupedFooter() }
+    #if ENCORE_LIST17
+    public var alpha: CGFloat {
+        get {
+            EncoreReadList17(textProperties.color)?.opacity
+                ?? EncoreReadList17(secondaryTextProperties.color)?.opacity ?? 1
+        }
+        set {
+            guard newValue.isFinite else { return }
+            let primary = EncoreListOpacity17(textProperties.color, newValue)
+            let secondary = EncoreListOpacity17(secondaryTextProperties.color, newValue)
+            textProperties.color = primary
+            secondaryTextProperties.color = secondary
+        }
+    }
+    #else
     /// iOS 16 draws rows opaque.
     public var alpha: CGFloat { get { 1 } set {} }
+    #endif
 }
 extension UIListContentConfiguration.ImageProperties {
+    #if ENCORE_LIST17
+    public var strokeColor: UIColor? {
+        get { EncoreReadList17(tintColor)?.lineColor }
+        set {
+            let style = EncoreReadList17(tintColor)
+            tintColor = EncoreListStroke17(tintColor, style?.lineWidth ?? 0, newValue, style?.transformer)
+        }
+    }
+    public var strokeColorTransformer: UIConfigurationColorTransformer? {
+        get {
+            guard let transform = EncoreReadList17(tintColor)?.transformer else { return nil }
+            return UIConfigurationColorTransformer(transform)
+        }
+        set {
+            let style = EncoreReadList17(tintColor)
+            tintColor = EncoreListStroke17(tintColor, style?.lineWidth ?? 0, style?.lineColor, newValue?.transform)
+        }
+    }
+    public func resolvedStrokeColor(for tintColor: UIColor) -> UIColor {
+        let style = EncoreReadList17(self.tintColor)
+        let base = style?.lineColor ?? tintColor
+        return style?.transformer?(base) ?? base
+    }
+    public var strokeWidth: CGFloat {
+        get { EncoreReadList17(tintColor)?.lineWidth ?? 0 }
+        set {
+            let style = EncoreReadList17(tintColor)
+            tintColor = EncoreListStroke17(tintColor, newValue, style?.lineColor, style?.transformer)
+        }
+    }
+    #else
     // Nothing on iOS 16 draws an outline around a row's picture.
     public var strokeColor: UIColor? { get { nil } set {} }
     public var strokeColorTransformer: UIConfigurationColorTransformer? { get { nil } set {} }
     public func resolvedStrokeColor(for tintColor: UIColor) -> UIColor { tintColor }
     public var strokeWidth: CGFloat { get { 0 } set {} }
+    #endif
 }
 
 // MARK: Windows
@@ -171,22 +219,34 @@ public struct UIShadowProperties: Hashable, @unchecked Sendable {
     public var offset: CGSize = .zero
     public var path: UIBezierPath?
     public static func == (a: Self, b: Self) -> Bool { a.color == b.color && a.opacity == b.opacity && a.radius == b.radius && a.offset == b.offset && a.path == b.path }
-    public func hash(into hasher: inout Hasher) { hasher.combine(color); hasher.combine(opacity); hasher.combine(radius) }
+    public func hash(into hasher: inout Hasher) { hasher.combine(color); hasher.combine(opacity); hasher.combine(radius); hasher.combine(offset.width); hasher.combine(offset.height); hasher.combine(path) }
 }
 extension UIBackgroundConfiguration {
     public var shadowProperties: EncoreUIKitMore::UIShadowProperties { get { .init() } set {} }
-    public static func listHeader() -> UIBackgroundConfiguration { .listPlainHeaderFooter() }
-    public static func listFooter() -> UIBackgroundConfiguration { .listPlainHeaderFooter() }
+    // Align with shims/mobile/NewerInitializers.m (+listHeaderConfiguration/+listFooterConfiguration)
+    // and UIListContentConfiguration.header()/footer() grouped defaults on iOS 17.
+    public static func listHeader() -> UIBackgroundConfiguration { .listGroupedHeaderFooter() }
+    public static func listFooter() -> UIBackgroundConfiguration { .listGroupedHeaderFooter() }
 }
 
 // A command with a second line. As a stand-in it was nil in the menus of apps that link it without asking (Clubhouse).
+// Use __owned parameters to match Swift's allocating-init ABI (`@owned`), and call the ObjC factory method
+// directly so modern SDKs (where UICommand.init defaults subtitle/selectedImage) never recurse or mismatch SIL types.
 extension UICommand {
     @_silgen_name("$sSo9UICommandC5UIKitE5title8subtitle5image13selectedImage6action12propertyList10alternates20discoverabilityTitle10attributes5stateABSS_SSSgSo7UIImageCSgAQ10ObjectiveC8SelectorVypSgSaySo0A9AlternateCGANSo23UIMenuElementAttributesVSo0tU5StateVtcfC")
-    public class func encoreMake(title: String, subtitle: String?, image: UIImage?, selectedImage: UIImage?, action: Selector, propertyList: Any?, alternates: [UICommandAlternate],
-                                 discoverabilityTitle: String?, attributes: UIMenuElement.Attributes, state: UIMenuElement.State) -> UICommand {
-        let command = UICommand(title: title, image: state == .on ? selectedImage ?? image : image, action: action, propertyList: propertyList, alternates: alternates,
-                                discoverabilityTitle: discoverabilityTitle, attributes: attributes, state: state)
+    public class func encoreMake(title: __owned String, subtitle: __owned String?, image: __owned UIImage?, selectedImage: __owned UIImage?, action: Selector, propertyList: __owned Any?, alternates: __owned [UICommandAlternate],
+                                 discoverabilityTitle: __owned String?, attributes: UIMenuElement.Attributes, state: UIMenuElement.State) -> UICommand {
+        let selector = Selector(("commandWithTitle:image:action:propertyList:alternates:"))
+        typealias Factory = @convention(c) (AnyClass, Selector, NSString, UIImage?, Selector, AnyObject?, NSArray) -> Unmanaged<UICommand>
+        let imp = method_getImplementation(class_getClassMethod(self, selector)!)
+        let command = unsafeBitCast(imp, to: Factory.self)(
+            self, selector, title as NSString, state == .on ? selectedImage ?? image : image,
+            action, propertyList.map { $0 as AnyObject }, alternates as NSArray
+        ).takeUnretainedValue()
         command.subtitle = subtitle
+        command.discoverabilityTitle = discoverabilityTitle
+        command.attributes = attributes
+        command.state = state
         return command
     }
 }

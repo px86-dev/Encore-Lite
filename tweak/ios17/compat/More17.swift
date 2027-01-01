@@ -1,5 +1,6 @@
 // SwiftUI of iOS 18 that apps count on and iOS 17.0 lacks. Module SwiftUI (module-abi-name).
 import SwiftUI
+import Foundation
 
 extension View {
     // New names of iOS 16's toolbar(_:for:) and toolbarBackground(_:for:). A list cannot be handed on to a variadic function; the
@@ -41,9 +42,32 @@ extension ViewAlignedScrollTargetBehavior.LimitBehavior {
     public static var alwaysByFew: ViewAlignedScrollTargetBehavior.LimitBehavior { .always }
 }
 
+// SwiftUI 17 compiles a native shader when it draws its first sample.
+// Request that first draw offscreen, in the usage mode the caller requested.
+// ImageRenderer does not expose the Metal pipeline or its compilation log.
 extension Shader {
-    // iOS 17 compiles a shader at its first use.
-    public func compile(as type: Shader.UsageType) async throws {}
+    public struct UsageType: Hashable, Sendable {
+        fileprivate enum Kind: Hashable, Sendable { case fill, color, distortion, layer }
+        fileprivate let kind: Kind
+        public static let shapeStyle = Self(kind: .fill), colorEffect = Self(kind: .color)
+        public static let distortionEffect = Self(kind: .distortion), layerEffect = Self(kind: .layer)
+    }
+
+    public func compile(as type: Shader.EncoreMore17::UsageType) async throws {
+        try Task.checkCancellation()
+        try await MainActor.run {
+            let sample: AnyView
+            switch type.kind {
+            case .fill: sample = AnyView(Rectangle().fill(self))
+            case .color: sample = AnyView(Color.white.colorEffect(self))
+            case .distortion: sample = AnyView(Color.white.distortionEffect(self, maxSampleOffset: .zero))
+            case .layer: sample = AnyView(Color.white.layerEffect(self, maxSampleOffset: .zero))
+            }
+            let renderer = ImageRenderer(content: sample.frame(width: 2, height: 2))
+            guard renderer.cgImage != nil else { throw CocoaError(.featureUnsupported) }
+        }
+        try Task.checkCancellation()
+    }
 }
 
 extension LocalizedStringKey.StringInterpolation {

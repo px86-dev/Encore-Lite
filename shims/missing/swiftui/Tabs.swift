@@ -1,6 +1,27 @@
 // iOS 18's TabView { Tab(...) { ... } } on iOS 16's TabView. As in Apple's version, each piece of TabContent offers itself as
 // an ordinary view: for a Tab that is its content with a tab item and a tag, which is all the older TabView needs.
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+// The SDK's public Swift interface omits the _forEachField SPI. Use the
+// reflection entry points that back it, all present in the 17.0 runtime.
+// Field info follows swift/shims/Reflection.h (_FieldReflectionMetadata).
+private struct EncoreTabFieldInfo17 {
+    var name: UnsafePointer<CChar>?
+    var releaseName: (@convention(c) (UnsafePointer<CChar>?) -> Void)?
+    var strong = false
+    var mutable = false
+}
+@_silgen_name("swift_getMetadataKind")
+private func encoreTabKind17(_ type: Any.Type) -> UInt
+@_silgen_name("swift_reflectionMirror_recursiveCount")
+private func encoreTabCount17(_ type: Any.Type) -> Int
+@_silgen_name("swift_reflectionMirror_recursiveChildOffset")
+private func encoreTabOffset17(_ type: Any.Type, _ index: Int) -> Int
+@_silgen_name("swift_reflectionMirror_recursiveChildMetadata")
+private func encoreTabType17(_ type: Any.Type, _ index: Int,
+                             _ info: UnsafeMutablePointer<EncoreTabFieldInfo17>) -> Any.Type
 
 @available(iOS 17.0, *)
 @MainActor @preconcurrency public protocol TabContent<TabValue> {
@@ -10,10 +31,44 @@ import SwiftUI
     associatedtype Body: EncoreSwiftUIMissing::TabContent
     var body: Body { get }
 }
+// A custom TabContent is not itself a View. Storing it as an ordinary
+// field leaves @Environment, @EnvironmentObject and @State uninstalled
+// when body reads them. Register its direct dynamic fields in this view's
+// property buffer. SwiftUI owns their storage, updates and invalidation.
+private struct EncoreTabFields17<Value>: DynamicProperty {
+    var value: Value
+
+    static func _makeProperty<Container>(in buffer: inout _DynamicPropertyBuffer,
+            container: _GraphValue<Container>, fieldOffset: Int, inputs: inout _GraphInputs) {
+        guard let offset = MemoryLayout<Self>.offset(of: \.value) else { return }
+        let base = fieldOffset + offset
+        if let property = Value.self as? any DynamicProperty.Type {
+            property._makeProperty(in: &buffer, container: container, fieldOffset: base, inputs: &inputs)
+            return
+        }
+        // Reflect the value type only. Do not traverse referenced objects or
+        // child views, whose properties belong to a different graph node.
+        guard encoreTabKind17(Value.self) == 0x200 else { return } // struct
+        let count = encoreTabCount17(Value.self)
+        guard count > 0 else { return }
+        for index in 0..<count {
+            var info = EncoreTabFieldInfo17()
+            let field = encoreTabType17(Value.self, index, &info)
+            defer { info.releaseName?(info.name) }
+            guard info.strong, let property = field as? any DynamicProperty.Type else { continue }
+            let position = encoreTabOffset17(Value.self, index)
+            guard position >= 0, position <= MemoryLayout<Value>.size else { continue }
+            property._makeProperty(in: &buffer, container: container,
+                                   fieldOffset: base + position, inputs: &inputs)
+        }
+    }
+}
+
 @available(iOS 17.0, *)
 public struct _TabContentBodyAdaptor<C: EncoreSwiftUIMissing::TabContent>: View {
-    let content: C
-    public var body: C.Body._IdentifiedView { content.body._identifiedView }
+    private var fields: EncoreTabFields17<C>
+    init(content: C) { fields = EncoreTabFields17(value: content) }
+    public var body: C.Body._IdentifiedView { fields.value.body._identifiedView }
 }
 @available(iOS 17.0, *)
 extension EncoreSwiftUIMissing::TabContent where _IdentifiedView == EncoreSwiftUIMissing::_TabContentBodyAdaptor<Self> {
@@ -50,7 +105,9 @@ public struct DefaultTabLabel: View {
         }
     }
     static func plain(_ role: EncoreSwiftUIMissing::TabRole?) -> Self {
-        role == .search ? Self(title: Text("Search"), picture: .system("magnifyingglass")) : Self(title: nil, picture: .none)
+        guard role == .search else { return Self(title: nil, picture: .none) }
+        let title = Bundle(for: UIView.self).localizedString(forKey: "Search", value: "Search", table: nil)
+        return Self(title: Text(verbatim: title), picture: .system("magnifyingglass"))
     }
 }
 
@@ -338,7 +395,7 @@ struct EncoreTabWith<Base: EncoreSwiftUIMissing::TabContent, Result: View>: Enco
 }
 @available(iOS 17.0, *)
 extension EncoreSwiftUIMissing::TabContent {
-    nonisolated private func with<R: View>(_ change: @escaping (_IdentifiedView) -> R) -> EncoreTabWith<Self, R> { EncoreTabWith(base: self, change: change) }
+    nonisolated func with<R: View>(_ change: @escaping (_IdentifiedView) -> R) -> EncoreTabWith<Self, R> { EncoreTabWith(base: self, change: change) }
     nonisolated public func badge(_ count: Int) -> some EncoreSwiftUIMissing::TabContent<TabValue> { with { $0.badge(count) } }
     nonisolated public func badge(_ label: Text?) -> some EncoreSwiftUIMissing::TabContent<TabValue> { with { $0.badge(label) } }
     nonisolated public func badge(_ key: LocalizedStringKey) -> some EncoreSwiftUIMissing::TabContent<TabValue> { with { $0.badge(key) } }
@@ -347,14 +404,24 @@ extension EncoreSwiftUIMissing::TabContent {
         with { view in Group { if !hidden { view } } }
     }
     nonisolated public func disabled(_ disabled: Bool) -> some EncoreSwiftUIMissing::TabContent<TabValue> { with { $0.disabled(disabled) } }
-    nonisolated public func customizationID(_ id: String) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityIdentifier(_ identifier: String, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
-        with { $0.accessibilityIdentifier(isEnabled ? identifier : "") }
+    nonisolated public func customizationID(_ id: String) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.modifier(EncoreTabVisibility17(id: id)) }
     }
-    nonisolated public func accessibilityLabel(_ label: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityLabel(_ label: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityHint(_ hint: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityValue(_ value: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
+    nonisolated public func accessibilityIdentifier(_ identifier: String, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityIdentifier(identifier) } else { view } } }
+    }
+    nonisolated public func accessibilityLabel(_ label: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityLabel(label) } else { view } } }
+    }
+    nonisolated public func accessibilityLabel(_ label: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityLabel(Text(label)) } else { view } } }
+    }
+    nonisolated public func accessibilityHint(_ hint: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityHint(hint) } else { view } } }
+    }
+    nonisolated public func accessibilityValue(_ value: Text, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityValue(value) } else { view } } }
+    }
 }
 @available(iOS 17.0, *)
 extension TabView {

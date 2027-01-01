@@ -247,42 +247,31 @@ static const void *enc_protocol_descriptor(const char *name, const void *near) {
 // (tweak/ios17/compat/PackNames17.cpp); for iOS 16 lookup.cpp reads such names itself.
 enum { ENC_PACKS = 16 };
 __attribute__((weak, visibility("hidden")))
-unsigned encore_pack_conformances(const char *name, size_t len, unsigned max, size_t *begin, size_t *end) { return 0; }
+unsigned encore_pack_conformances(const char *name, size_t len, unsigned max, size_t *begin, size_t *end,
+                                  size_t *sending, unsigned *annotations) {
+    if (annotations) *annotations = 0;
+    return 0;
+}
 
-static int enc_has_pack_conformance(const char *name, size_t len) {
-    if (!memmem(name, len, "HX", 2)) return 0;
+static int enc_has_modern_operator(const char *name, size_t len) {
+    if (!memmem(name, len, "HX", 2)
+#if ENCORE_SYSTEM == 17
+        && !memmem(name, len, "YT", 2) && !memmem(name, len, "Yu", 2)
+#endif
+        ) return 0;
     for (size_t i = 0; i + 2 <= len; i++) {
         unsigned char c = (unsigned char)name[i];
         if (c >= 0x01 && c <= 0x17) i += 4;
         else if (c >= 0x18 && c <= 0x1f) i += 8;
         else if (c == 'H' && name[i + 1] == 'X') return 1;
+#if ENCORE_SYSTEM == 17
+        else if (c == 'Y' && (name[i + 1] == 'T' || name[i + 1] == 'u')) return 1;
+#endif
     }
     return 0;
 }
 
-// The protocol as older compilers wrote it, by its name: `So9NSCopying`, or `6Module5Proto` for one of Swift's own. The runtime finds the Objective-C
-// protocol itself then, which enc_existential has to do for a synthetic descriptor, and that takes a function hook. It counts differently
-// for substitutions (`A`, and `0` for the words of an identifier), so only a name without any can have it. 0: not this one.
-static size_t enc_protocol_text(const char *protocol, char *out, size_t room) {
-    size_t length = strlen(protocol);
-    if (strncmp(protocol, "_Tt", 3)) {
-        for (size_t i = 0; i < length; i++) if ((unsigned char)protocol[i] >= 0x80) return 0;
-        int n = snprintf(out, room, "So%zu%s", length, protocol);
-        return n > 0 && (size_t)n < room ? (size_t)n : 0;
-    }
-    if (length < 6 || protocol[3] != 'P' || protocol[length - 1] != '_') return 0;
-    const char *at = protocol + 4, *end = protocol + length - 1;
-    for (int part = 0; part < 2; part++) {              // module, name
-        size_t n = 0; const char *digits = at;
-        while (at < end && *at >= '0' && *at <= '9' && n < 4096) n = n * 10 + (size_t)(*at++ - '0');
-        if (at == digits || *digits == '0' || !n || n > (size_t)(end - at)) return 0;
-        at += n;
-    }
-    size_t n = (size_t)(end - protocol) - 4;
-    if (at != end || n >= room) return 0;
-    memcpy(out, protocol + 4, n);
-    return n;
-}
+#include "ProtocolNames17.h"
 // A protocol's name in the text brings words and shifts the numbers of what comes later, which can refer to earlier words ("07profileB0") and types ("AC").
 // The words can be written out: the identifiers that have some, with their whole text. -1 if something else counts, or if this is not understood.
 enum { ENC_SPELLED = 48 };
@@ -342,9 +331,11 @@ static const void *(*enc_orig_existential)(size_t, const void *, size_t, const u
 
 static int enc_has_missing_type_ref(const char *name, size_t len);
 static const char *enc_translate_locked(const char *name, size_t len, size_t *out_len) {
-    size_t begin[ENC_PACKS], end[ENC_PACKS];
-    unsigned packs = enc_has_pack_conformance(name, len) ? encore_pack_conformances(name, len, ENC_PACKS, begin, end) : 0;
-    if (!packs && !enc_has_missing_type_ref(name, len) && !enc_has_objc_protocol_ref(name, len)) return NULL;
+    size_t begin[ENC_PACKS], end[ENC_PACKS], sending[ENC_PACKS];
+    unsigned annotations = 0;
+    unsigned packs = enc_has_modern_operator(name, len) ?
+        encore_pack_conformances(name, len, ENC_PACKS, begin, end, sending, &annotations) : 0;
+    if (!packs && !annotations && !enc_has_missing_type_ref(name, len) && !enc_has_objc_protocol_ref(name, len)) return NULL;
     // Pass 1: output size. Missing types shrink to "yt"; every other reference keeps its length, or becomes a protocol's name.
     size_t need = packs * 6; char text[512];
     enc_spelled words[ENC_SPELLED]; int full = !enc_orig_existential && !packs ? enc_spell_words(name, len, words) : -1;
@@ -366,11 +357,17 @@ static const char *enc_translate_locked(const char *name, size_t len, size_t *ou
     char *out = enc_alloc_near(name, need + 1);
     if (!out) return NULL;
     // Pass 2: write, re-basing relative references to their new position.
+    unsigned annotation = 0;
     size_t o = 0; word = 0;
     for (size_t i = 0; i < len;) {
         if (word < full && words[word].from == i) { const size_t n = strlen(words[word].text); memcpy(out + o, words[word].text, n); o += n; i = words[word++].to; continue; }
         for (unsigned p = 0; p < packs; p++) if (begin[p] == i) { memcpy(out + o, "SSSHHp", 6); o += 6; }
         unsigned char c = (unsigned char)name[i];
+        if (annotation < annotations && sending[annotation] == i) {
+            annotation++;
+            i += 2;
+            continue;
+        }
         int pack = 0;
         for (unsigned p = 0; p < packs; p++) pack |= end[p] == i;
         if (pack) { out[o++] = 'H'; out[o++] = 'C'; i += 2; continue; }
@@ -687,7 +684,7 @@ static const char *encore_translate_mangled(const char *name, size_t len, size_t
     // only runs where the type exists.
     int missing = enc_has_missing_type_ref(name, len);
     if (missing) enc_note_missing_type(name, len);
-    if (!missing && !enc_has_objc_protocol_ref(name, len) && !enc_has_pack_conformance(name, len)) return name;
+    if (!missing && !enc_has_objc_protocol_ref(name, len) && !enc_has_modern_operator(name, len)) return name;
     Dl_info image;
     const int stays = dladdr(name, &image) != 0;
     pthread_mutex_lock(&g_mangle_mu);
@@ -1115,7 +1112,14 @@ const void *swift_conformsToProtocol2(const void *type, const void *protocol) {
 typedef const void *(*fn_fm0)(size_t, const void *const *, const uint32_t *, const void *);
 typedef const void *(*fn_fmD)(size_t, size_t, const void *const *, const uint32_t *, const void *);
 typedef const void *(*fn_fmG)(size_t, size_t, const void *const *, const uint32_t *, const void *, const void *);
+// TargetFunctionTypeFlags::ExtendedFlagsMask (0x80000000U) marks trailing
+// ExtendedFlags / ThrownError words after FunctionTypeMetadata. Legacy iOS
+// 16/17 constructors do not allocate those words, so clear the bit before
+// delegating to avoid out-of-bounds reads and metadata identity mismatches.
 const void *swift_getExtendedFunctionTypeMetadata(size_t flags, size_t diffKind, const void *const *params, const uint32_t *paramFlags, const void *result, const void *globalActor, uint32_t extFlags, const void *thrownError) {
+    (void)extFlags;
+    (void)thrownError;
+    flags &= ~(size_t)0x80000000U;
     if (globalActor) {
         static fn_fmG f; if (!f) f = (fn_fmG)old_sym("swift_getFunctionTypeMetadataGlobalActor");
         if (f) return f(flags, diffKind, params, paramFlags, result, globalActor);

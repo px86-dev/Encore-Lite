@@ -166,8 +166,7 @@ extension EncoreSwiftUIMissing::TextSelection { public var affinity: EncoreSwift
 
 @available(iOS 18.0, *)
 extension TextEditor {
-    // The selection is neither reported nor applied, as for the text field.
-    public init(text: Binding<String>, selection: Binding<EncoreSwiftUIMissing::TextSelection?>) { self.init(text: text) }
+    public init(text: Binding<String>, selection: Binding<EncoreSwiftUIMissing::TextSelection?>) { self.init(text: encoreEditedText17(text, selection)) }
 }
 
 @available(iOS 17.0, *)
@@ -245,23 +244,98 @@ private struct EncorePencil: UIViewRepresentable {
 // MARK: - A tab bar the user arranges (a sidebar on iPad)
 
 @available(iOS 17.0, *)
-public struct TabViewCustomization: Equatable, Sendable, Codable {
+public struct TabViewCustomization: Equatable, Sendable, Codable, RawRepresentable {
     public struct SectionCustomization: Sendable {
-        public var tabOrder: [String]? { nil }
-        public mutating func resetTabOrder() {}
+        public fileprivate(set) var tabOrder: [String]?
+        public mutating func resetTabOrder() { tabOrder = nil }
     }
     public struct TabCustomization: Sendable {
         public var sidebarVisibility: Visibility = .automatic
         public var tabBarVisibility: Visibility = .automatic
     }
+
+    // No dictionary entry means automatic. Explicitly visible and hidden
+    // must round-trip independently for the sidebar and the compact bar.
+    private struct Settings: Codable, Equatable, Sendable {
+        var sidebar: [String: Bool] = [:]
+        var bar: [String: Bool] = [:]
+        var sections: [String: [String]] = [:]
+    }
+    private var settings = Settings()
+    // The RawRepresentable default compares encoded strings and does not
+    // emit the concrete equality function used by iOS 18+ callers.
+    public static func == (lhs: Self, rhs: Self) -> Bool { lhs.settings == rhs.settings }
     public init() {}
-    public mutating func resetSectionOrder() {}
-    public mutating func resetSectionOrder(for sectionID: String) {}
-    public mutating func resetVisibility() {}
-    public subscript(tab id: String) -> TabCustomization { get { TabCustomization() } set {} }
-    public subscript(section id: String) -> SectionCustomization { get { SectionCustomization() } set {} }
-    public subscript(sectionID id: String) -> [String]? { nil }
-    public subscript(sidebarVisibility id: String) -> Visibility { get { .automatic } set {} }
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: Keys.self)
+        settings = try values.decodeIfPresent(Settings.self, forKey: .settings) ?? Settings()
+    }
+    private enum Keys: String, CodingKey { case settings }
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: Keys.self)
+        try values.encode(settings, forKey: .settings)
+    }
+    public init?(rawValue: String) {
+        if rawValue.isEmpty { self = Self(); return }
+        guard let value = try? JSONDecoder().decode(Self.self, from: Data(rawValue.utf8)) else { return nil }
+        self = value
+    }
+    public var rawValue: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? String(decoding: encoder.encode(self), as: UTF8.self)) ?? "{}"
+    }
+    private func visibility(_ flag: Bool?) -> Visibility {
+        guard let flag else { return .automatic }
+        return flag ? .visible : .hidden
+    }
+    private func stored(_ visibility: Visibility) -> Bool? {
+        visibility == .automatic ? nil : visibility == .visible
+    }
+    public mutating func resetSectionOrder() { settings.sections.removeAll() }
+    public mutating func resetSectionOrder(for sectionID: String) { settings.sections[sectionID] = nil }
+    public mutating func resetVisibility() {
+        settings.bar.removeAll()
+        settings.sidebar.removeAll()
+    }
+    public subscript(tab id: String) -> TabCustomization {
+        get { TabCustomization(sidebarVisibility: visibility(settings.sidebar[id]), tabBarVisibility: visibility(settings.bar[id])) }
+        set {
+            settings.sidebar[id] = stored(newValue.sidebarVisibility)
+            settings.bar[id] = stored(newValue.tabBarVisibility)
+        }
+    }
+    public subscript(section id: String) -> SectionCustomization {
+        get { SectionCustomization(tabOrder: settings.sections[id]) }
+        set { settings.sections[id] = newValue.tabOrder }
+    }
+    public subscript(sectionID id: String) -> [String]? { settings.sections[id] }
+    public subscript(sidebarVisibility id: String) -> Visibility {
+        get { visibility(settings.sidebar[id]) }
+        set { settings.sidebar[id] = stored(newValue) }
+    }
+}
+
+// MARK: - Tab customization environment
+
+@available(iOS 17.0, *)
+private struct EncoreTabSettings17: EnvironmentKey {
+    static let defaultValue = EncoreSwiftUIMissing::TabViewCustomization()
+}
+@available(iOS 17.0, *)
+extension EnvironmentValues {
+    var encoreTabSettings17: EncoreSwiftUIMissing::TabViewCustomization {
+        get { self[EncoreTabSettings17.self] }
+        set { self[EncoreTabSettings17.self] = newValue }
+    }
+}
+@available(iOS 17.0, *)
+struct EncoreTabVisibility17: ViewModifier {
+    let id: String
+    @Environment(\.encoreTabSettings17) var settings
+    @ViewBuilder func body(content: Content) -> some View {
+        if settings[tab: id].tabBarVisibility != .hidden { content }
+    }
 }
 // MARK: - Pictures from an asset catalog, by their generated names
 
@@ -702,13 +776,24 @@ extension View {
     public func paletteSelectionEffect(_ effect: EncoreSwiftUIMissing::PaletteSelectionEffect) -> some View { self }
     public func scrollInputBehavior(_ behavior: EncoreSwiftUIMissing::ScrollInputBehavior, for input: EncoreSwiftUIMissing::ScrollInputKind) -> some View { self }
     public func searchDictationBehavior(_ dictationBehavior: EncoreSwiftUIMissing::TextInputDictationBehavior) -> some View { self }
-    public func springLoadingBehavior(_ behavior: EncoreSwiftUIMissing::SpringLoadingBehavior) -> some View { self }
-    public func tabViewCustomization(_ customization: Binding<EncoreSwiftUIMissing::TabViewCustomization>?) -> some View { self }
+    @_silgen_name("$s7SwiftUI4ViewPAAE21springLoadingBehavioryQrAA06SpringeF0VF")
+    public func springLoadingBehavior(_ behavior: EncoreSwiftUIMissing::SpringLoadingBehavior) -> some View {
+        environment(\.springLoadingBehavior, behavior)
+    }
+    public func tabViewCustomization(_ customization: Binding<EncoreSwiftUIMissing::TabViewCustomization>?) -> some View {
+        environment(\.encoreTabSettings17, customization?.wrappedValue ?? .init())
+    }
     public func buttonRepeatBehavior(_ behavior: EncoreSwiftUIMissing::ButtonRepeatBehavior) -> some View { self }
     public func focusEffectDisabled(_ disabled: Bool = true) -> some View { self }
     public func hoverEffectDisabled(_ disabled: Bool = true) -> some View { self }
-    public func contentToolbar<C: View>(for placement: EncoreSwiftUIMissing::ContentToolbarPlacement, @ViewBuilder content: () -> C) -> some View { self }
-    public func contentToolbar<C: ToolbarContent>(for placement: EncoreSwiftUIMissing::ContentToolbarPlacement, @ToolbarContentBuilder content: () -> C) -> some View { self }
+    public func contentToolbar<C: View>(for placement: EncoreSwiftUIMissing::ContentToolbarPlacement, @ViewBuilder content: () -> C) -> some View {
+        let controls = content()
+        return toolbar { ToolbarItemGroup(placement: .automatic) { controls } }
+    }
+    public func contentToolbar<C: ToolbarContent>(for placement: EncoreSwiftUIMissing::ContentToolbarPlacement, @ToolbarContentBuilder content: () -> C) -> some View {
+        let controls = content()
+        return toolbar { controls }
+    }
 }
 
 @available(iOS 18.0, *)
@@ -762,26 +847,61 @@ extension View {
 
 @available(iOS 17.0, *)
 extension EncoreSwiftUIMissing::TabContent {
-    nonisolated public func accessibilityHint<S: StringProtocol>(_ hint: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityHint(_ hintKey: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityLabel<S: StringProtocol>(_ label: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityValue(_ valueKey: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityValue<S: StringProtocol>(_ value: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func accessibilityInputLabels<S: StringProtocol>(_ inputLabels: [S], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func contextMenu<M: View>(@ViewBuilder menuItems: () -> M) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
+    nonisolated public func accessibilityHint<S: StringProtocol>(_ hint: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityHint(Text(verbatim: String(hint))) } else { view } } }
+    }
+    nonisolated public func accessibilityHint(_ hintKey: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityHint(Text(hintKey)) } else { view } } }
+    }
+    nonisolated public func accessibilityLabel<S: StringProtocol>(_ label: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityLabel(Text(verbatim: String(label))) } else { view } } }
+    }
+    nonisolated public func accessibilityValue(_ valueKey: LocalizedStringKey, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityValue(Text(valueKey)) } else { view } } }
+    }
+    nonisolated public func accessibilityValue<S: StringProtocol>(_ value: S, isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityValue(Text(verbatim: String(value))) } else { view } } }
+    }
+    nonisolated public func accessibilityInputLabels(_ inputLabels: [Text], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityInputLabels(inputLabels) } else { view } } }
+    }
+    nonisolated public func accessibilityInputLabels(_ inputLabelKeys: [LocalizedStringKey], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityInputLabels(inputLabelKeys.map { Text($0) }) } else { view } } }
+    }
+    nonisolated public func accessibilityInputLabels<S: StringProtocol>(_ inputLabels: [S], isEnabled: Bool = true) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { view in Group { if isEnabled { view.accessibilityInputLabels(inputLabels.map { Text(verbatim: String($0)) }) } else { view } } }
+    }
+    nonisolated public func contextMenu<M: View>(@ViewBuilder menuItems: () -> M) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        let items = menuItems()
+        return with { $0.contextMenu { items } }
+    }
     nonisolated public func customizationBehavior(_ behavior: EncoreSwiftUIMissing::TabCustomizationBehavior, for placements: EncoreSwiftUIMissing::AdaptableTabBarPlacement...) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
     nonisolated public func defaultVisibility(_ visibility: Visibility, for placements: EncoreSwiftUIMissing::AdaptableTabBarPlacement...) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
 #if !ENCORE_IOS15
-    nonisolated public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func dropDestination<T: Transferable>(for payloadType: T.Type = T.self, action: @escaping ([T]) -> Void) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
+    nonisolated public func draggable<T: Transferable>(_ payload: @autoclosure @escaping () -> T) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.draggable(payload()) }
+    }
+    nonisolated public func dropDestination<T: Transferable>(for payloadType: T.Type = T.self, action: @escaping ([T]) -> Void) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.dropDestination(for: payloadType) { items, _ in action(items); return true } }
+    }
 #endif
-    nonisolated public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil, @ViewBuilder content: @escaping () -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func popover<Item: Identifiable, Content: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil, @ViewBuilder content: @escaping (Item) -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func sectionActions<Content: View>(@ViewBuilder content: () -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func springLoadingBehavior(_ behavior: EncoreSwiftUIMissing::SpringLoadingBehavior) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
-    nonisolated public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
+    nonisolated public func popover<Content: View>(isPresented: Binding<Bool>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil, @ViewBuilder content: @escaping () -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.popover(isPresented: isPresented, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge ?? .top, content: content) }
+    }
+    nonisolated public func popover<Item: Identifiable, Content: View>(item: Binding<Item?>, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil, @ViewBuilder content: @escaping (Item) -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.popover(item: item, attachmentAnchor: attachmentAnchor, arrowEdge: arrowEdge ?? .top, content: content) }
+    }
+    nonisolated public func sectionActions<Content: View>(@ViewBuilder content: () -> Content) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        let actions = content()
+        return with { $0.contextMenu { actions } }
+    }
+    nonisolated public func springLoadingBehavior(_ behavior: EncoreSwiftUIMissing::SpringLoadingBehavior) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        with { $0.springLoadingBehavior(behavior) }
+    }
+    nonisolated public func swipeActions<T: View>(edge: HorizontalEdge = .trailing, allowsFullSwipe: Bool = true, @ViewBuilder content: () -> T) -> some EncoreSwiftUIMissing::TabContent<TabValue> {
+        let actions = content()
+        return with { $0.swipeActions(edge: edge, allowsFullSwipe: allowsFullSwipe) { actions } }
+    }
     nonisolated public func tabPlacement(_ placement: EncoreSwiftUIMissing::TabPlacement) -> some EncoreSwiftUIMissing::TabContent<TabValue> { self }
 }
 
@@ -844,11 +964,26 @@ public enum SystemFormatStyle: Sendable {
             style = Date.RelativeFormatStyle(presentation: .named)
         }
         public func format(_ referenceDate: Date) -> AttributedString {
-            if abs(date.timeIntervalSince(referenceDate)) > 7 * 86400 { return AttributedString(date.formatted(date: .abbreviated, time: .omitted)) }
-            return AttributedString(RelativeDateTimeFormatter().localizedString(for: date, relativeTo: referenceDate))
+            let days = style.calendar.dateComponents([.day], from: style.calendar.startOfDay(for: referenceDate),
+                                                       to: style.calendar.startOfDay(for: date)).day ?? 0
+            if abs(days) > 7 {
+                var absolute = Date.FormatStyle(date: .abbreviated, time: .omitted)
+                absolute.locale = style.locale
+                absolute.calendar = style.calendar
+                return AttributedString(absolute.format(date))
+            }
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = style.locale
+            formatter.calendar = style.calendar
+            formatter.dateTimeStyle = .named
+            return AttributedString(formatter.localizedString(for: date, relativeTo: referenceDate))
         }
         public func locale(_ locale: Locale) -> DateReference { var copy = self; copy.style = style.locale(locale); return copy }
-        public func calendar(_ calendar: Calendar) -> DateReference { self }
+        public func calendar(_ calendar: Calendar) -> DateReference {
+            var copy = self
+            copy.style.calendar = calendar
+            return copy
+        }
         public func discreteInput(before referenceDate: Date) -> Date? { referenceDate.addingTimeInterval(-60) }
         public func discreteInput(after referenceDate: Date) -> Date? { referenceDate.addingTimeInterval(60) }
     }
@@ -864,7 +999,11 @@ public enum SystemFormatStyle: Sendable {
             AttributedString(style.format(min(anchor, referenceDate)..<max(anchor, referenceDate)))
         }
         public func locale(_ locale: Locale) -> DateOffset { var copy = self; copy.style = style.locale(locale); return copy }
-        public func calendar(_ calendar: Calendar) -> DateOffset { self }
+        public func calendar(_ calendar: Calendar) -> DateOffset {
+            var copy = self
+            copy.style.calendar = calendar
+            return copy
+        }
         public func discreteInput(before referenceDate: Date) -> Date? { referenceDate.addingTimeInterval(-1) }
         public func discreteInput(after referenceDate: Date) -> Date? { referenceDate.addingTimeInterval(1) }
     }

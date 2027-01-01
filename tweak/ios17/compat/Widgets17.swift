@@ -24,7 +24,8 @@ extension WidgetConfiguration {
     @MainActor @preconcurrency public func promptsForUserConfiguration() -> some WidgetConfiguration { self }
 }
 
-// Tinted Home Screens are new in iOS 18: a widget always has its own colours here.
+// Keep full-color Home Screen artwork intact. Use the system's accent group
+// and luminance mask only in hosts that actually report accented rendering.
 public struct WidgetAccentedRenderingMode: Equatable, Sendable {
     let mode: Int
     public static let accented = WidgetAccentedRenderingMode(mode: 0)
@@ -33,8 +34,28 @@ public struct WidgetAccentedRenderingMode: Equatable, Sendable {
     public static let fullColor = WidgetAccentedRenderingMode(mode: 3)
 }
 
+private struct AccentImage17: View {
+    let image: Image
+    let mode: WidgetAccentedRenderingMode?
+    @Environment(\.widgetRenderingMode) private var rendering
+
+    @ViewBuilder var body: some View {
+        if rendering == .accented, let mode {
+            switch mode.mode {
+            case 0: image.renderingMode(.template).widgetAccentable()
+            case 1: image.luminanceToAlpha().widgetAccentable(false)
+            case 2: image.luminanceToAlpha().widgetAccentable()
+            default: image.renderingMode(.original).widgetAccentable(false)
+            }
+        } else {
+            image
+        }
+    }
+}
 extension Image {
-    public func widgetAccentedRenderingMode(_ renderingMode: WidgetAccentedRenderingMode?) -> some View { self }
+    public func widgetAccentedRenderingMode(_ renderingMode: WidgetAccentedRenderingMode?) -> some View {
+        AccentImage17(image: self, mode: renderingMode)
+    }
 }
 
 // iOS 17.0 never asks a provider when its widget is relevant.

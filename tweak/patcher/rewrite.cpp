@@ -607,18 +607,24 @@ void encore_read_library(const Bytes &d, std::unordered_set<std::string> &export
 }
 
 // An app can replace functions of the Swift runtime, with a table for each version of Swift in a section named after it. Claude does:
-// it keeps some conformances where only its own functions find them, and has tables from Swift 6.0 on. iOS 17's Swift, 5.9, takes the
-// same table: conformsToProtocol, conformsToProtocol2 and conformsToProtocolCommon are entries 10 to 12 and getKeyPath is 13 in both.
-// Returns where the section's name is, or 0 when there is nothing to rename.
+// it keeps some conformances where only its own functions find them, and has tables from Swift 6.0 on (6.0, 6.2, 6.4). iOS 17's Swift,
+// 5.9, takes the same prefix layout: conformsToProtocol, conformsToProtocol2 and conformsToProtocolCommon are entries 10 to 12 and
+// getKeyPath is 13 in both. Returns where the section's name is, or 0 when there is nothing to rename.
 static uint64_t newerHooks(const Bytes &d, const std::string &wanted) {
     if (wanted.empty() || !encore_is_executable(d)) return 0;    // the runtime only looks in the program itself
-    uint64_t found = 0; bool has = false;
+    uint64_t found = 0; int rank = 4; bool has = false;
     eachCommand(d, [&](uint32_t cmd, uint32_t, uint64_t at) {
         if (cmd != LC_SEGMENT || strncmp((const char *)d.data() + at + 8, "__DATA", 16)) return;
         for (uint32_t i = 0, n = load<uint32_t>(d, at + 64); i < n; i++) {
-            const uint64_t section = at + 72 + (uint64_t)i * 80; char name[17] = {}; memcpy(name, d.data() + section, 16);
+            const uint64_t section = at + 72 + (uint64_t)i * 80;
+            load<uint8_t>(d, section + 79);
+            char name[17] = {}; memcpy(name, d.data() + section, 16);
             if (wanted == name) has = true;
-            if (!strcmp(name, "__swift60_hooks")) found = section;
+            // Prefer the oldest compatible table closest to Swift 5.9 when a binary ships more than one.
+            const int r = !strcmp(name, "__swift60_hooks") ? 1
+                        : !strcmp(name, "__swift62_hooks") ? 2
+                        : !strcmp(name, "__swift64_hooks") ? 3 : 4;
+            if (r < rank) { rank = r; found = section; }
         }
     });
     return has ? 0 : found;

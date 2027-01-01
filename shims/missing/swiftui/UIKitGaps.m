@@ -5,8 +5,11 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
-// MARK: - UISearchTab
+#define RUNTIME(name) __attribute__((objc_runtime_name(#name), visibility("default")))
 
+// MARK: - UISearchTab (iOS 17 uses tweak/ios17/compat/SearchTab17.m)
+
+#if !defined(ENCORE_SYSTEM) || ENCORE_SYSTEM < 17
 __attribute__((visibility("default")))
 @interface UITab : NSObject                       // shims/missing/uikit/UIKitClasses.m
 - (instancetype)initWithTitle:(NSString *)title image:(id)image identifier:(NSString *)identifier
@@ -28,17 +31,18 @@ __attribute__((visibility("default")))
     return [super initWithTitle:title image:image identifier:@"Tab.Search" viewControllerProvider:provider];
 }
 @end
+#endif
 
 // MARK: - AVCaptureEventInteraction
-// iOS 16 delivers no capture button events: the interaction attaches to its view and never calls its handlers.
+// iOS 16 and 17.0/17.1 deliver no capture button events: the interaction attaches to its view and never calls its handlers.
 
-__attribute__((visibility("default")))
-@interface AVCaptureEventInteraction : NSObject
+RUNTIME(AVCaptureEventInteraction)
+@interface EncoreCaptureEventInteraction : NSObject
 @property (nonatomic, weak, readonly) id view;
 @property (nonatomic, getter=isEnabled) BOOL enabled;
 @end
 
-@implementation AVCaptureEventInteraction
+@implementation EncoreCaptureEventInteraction
 - (instancetype)initWithEventHandler:(id)handler {
     if ((self = [super init])) _enabled = YES;
     return self;

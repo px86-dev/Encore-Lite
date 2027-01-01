@@ -27,10 +27,11 @@ void *encoreBridgeArray(uint64_t *storage, const void *element) {
         void *foundation = dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_LAZY);
         original = (void *(*)(void *, const void *))dlsym(foundation, "$sSa10FoundationE19_bridgeToObjectiveCSo7NSArrayCyF");
     }
-    if (isImmortal(storage[1])) {
+    if (storage && isImmortal(storage[1])) {
         const void *is = (const void *)(uintptr_t)storage[0];
         bool ours = is == (const void *)encoreStaticArrayMeta || is == typedStorage(coreMetadata("$sSSN"))
-            || is == typedStorage(coreMetadata("$sSiN")) || is == typedStorage(coreMetadata("$sSdN"));
+            || is == typedStorage(coreMetadata("$sSiN")) || is == typedStorage(coreMetadata("$sSdN"))
+            || is == typedStorage(coreMetadata("$sSfN"));
         const void *right = ours ? typedStorage(element) : NULL;
         if (right && right != is) { makeWritable(storage); storage[0] = (uint64_t)(uintptr_t)right; }
     }

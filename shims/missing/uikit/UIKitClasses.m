@@ -254,6 +254,14 @@ RUNTIME(UITab)
 @property (nonatomic, getter=isEnabled) BOOL enabled;
 @property (nonatomic) BOOL allowsHiding;
 @property (nonatomic, weak) UITabBarController *tabBarController;
+#if ENCORE_SYSTEM == 17
+@property (nonatomic, weak) EncoreTab *encoreParent17;
+@property (nonatomic, readonly) UIViewController *viewController;
+- (NSArray *)encoreVisibleTabs17;
+- (EncoreTab *)encoreFind17:(NSString *)identifier;
+- (void)encoreRefreshTabs17;
+- (BOOL)hasVisiblePlacement;
+#endif
 @end
 
 static const char kTabs = 0, kTabOfController = 0;
@@ -264,10 +272,18 @@ static EncoreTab *tabOfController(UIViewController *controller) {
     return lookup ? lookup() : nil;
 }
 
+#if ENCORE_SYSTEM == 17
+#include "../../../tweak/ios17/compat/TabController17.inc"
+#endif
+
 @implementation EncoreTab {
     UIViewController *(^_provider)(EncoreTab *);
     UIViewController *_viewController;
 }
+#if ENCORE_SYSTEM == 17
+// A batch may create the very first tab. Install before any initializer runs.
++ (void)load { encoreInstallTabs17(); }
+#else
 static void installTabs(void) {
     provide(UITabBarController.class, "tabs", ^NSArray *(UITabBarController *self) {
         return objc_getAssociatedObject(self, &kTabs) ?: @[];
@@ -298,10 +314,13 @@ static void installTabs(void) {
         return tabOfController(self);
     }, "@@:");
 }
+#endif
 - (instancetype)initWithTitle:(NSString *)title image:(UIImage *)image identifier:(NSString *)identifier
        viewControllerProvider:(UIViewController * (^)(EncoreTab *))provider {
+#if ENCORE_SYSTEM != 17
     static dispatch_once_t once;
     dispatch_once(&once, ^{ installTabs(); });
+#endif
     if ((self = [super init])) {
         _title = [title copy];
         _image = image;
@@ -314,10 +333,17 @@ static void installTabs(void) {
 }
 - (void)applyItem {
     if (!_viewController) return;
-    UITabBarItem *item = [[UITabBarItem alloc] initWithTitle:_title image:_image selectedImage:_selectedImage];
+    UITabBarItem *item = _viewController.tabBarItem;
+    if (!item) {
+        item = [[UITabBarItem alloc] initWithTitle:_title image:_image selectedImage:_selectedImage];
+        _viewController.tabBarItem = item;
+    } else {
+        item.title = _title;
+        item.image = _image;
+        item.selectedImage = _selectedImage;
+    }
     item.badgeValue = _badgeValue;
     item.enabled = _enabled;
-    _viewController.tabBarItem = item;
 }
 - (UIViewController *)viewController {
     if (!_viewController && _provider) {
@@ -329,10 +355,30 @@ static void installTabs(void) {
     }
     return _viewController;
 }
-// Tab groups do not exist here.
+#if ENCORE_SYSTEM == 17
+- (id)parent { return self.encoreParent17; }
+- (id)managingTabGroup {
+    for (EncoreTab *p = self.encoreParent17; p; p = p.encoreParent17)
+        if ([(id<EncoreGroupNavigation17>)p managingNavigationController]) return p;
+    return nil;
+}
+- (BOOL)hasVisiblePlacement { return !_hidden && (!_encoreParent17 || [_encoreParent17 hasVisiblePlacement]); }
+- (NSArray *)encoreVisibleTabs17 { return _hidden ? @[] : @[self]; }
+- (EncoreTab *)encoreFind17:(NSString *)identifier { return [_identifier isEqualToString:identifier] ? self : nil; }
+- (void)encoreRefreshTabs17 {
+    UITabBarController *owner = self.tabBarController;
+    if (owner) encoreUpdateTabs17(owner, NO);
+}
+- (void)setHidden:(BOOL)value {
+    if (value == _hidden) return;
+    _hidden = value;
+    [self encoreRefreshTabs17];
+}
+#else
 - (id)parent { return nil; }
 - (id)managingTabGroup { return nil; }
 - (BOOL)hasVisiblePlacement { return !_hidden; }
+#endif
 - (void)setTitle:(NSString *)title { _title = [title copy]; [self applyItem]; }
 - (void)setImage:(UIImage *)image { _image = image; [self applyItem]; }
 - (void)setSelectedImage:(UIImage *)image { _selectedImage = image; [self applyItem]; }
@@ -340,8 +386,9 @@ static void installTabs(void) {
 - (void)setEnabled:(BOOL)enabled { _enabled = enabled; _viewController.tabBarItem.enabled = enabled; }
 @end
 
-// MARK: - UIFontTextStyleExtraLargeTitle answers with LargeTitle
+// MARK: - UIFontTextStyleExtraLargeTitle answers with LargeTitle (iOS 16 only; iOS 17 has it natively)
 
+#if !defined(ENCORE_SYSTEM) || ENCORE_SYSTEM < 17
 static NSString *supported(NSString *style) {
     return [style isEqualToString:@"UICTFontTextStyleExtraLargeTitle"] ? UIFontTextStyleLargeTitle : style;
 }
@@ -377,3 +424,4 @@ __attribute__((constructor)) static void installExtraLargeTitle(void) {
         }
     }
 }
+#endif

@@ -2,7 +2,9 @@
 import UIKit
 
 extension UIBackgroundConfiguration {
-    // iOS 18's listCell() is the plain list cell background of iOS 14.
+    // iOS 18 adapts listCell() to UITraitListEnvironment, which iOS 17 lacks. Match
+    // shims/mobile/NewerInitializers.m (+listCellConfiguration) and the grouped
+    // UIListContentConfiguration header/footer defaults.
     @_silgen_name("$s5UIKit25UIBackgroundConfigurationV8listCellACyFZ")
-    public static func encoreListCell() -> UIBackgroundConfiguration { .listPlainCell() }
+    public static func encoreListCell() -> UIBackgroundConfiguration { .listGroupedCell() }
 }

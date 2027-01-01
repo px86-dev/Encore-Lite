@@ -45,12 +45,15 @@ public struct ScrollPosition: Equatable, @unchecked Sendable {
     public var x: CGFloat? { xValue ?? pointValue?.x }
     public var y: CGFloat? { yValue ?? pointValue?.y }
     public var isPositionedByUser: Bool { get { byUser } set { byUser = newValue } }
+    mutating func beganDragging() {
+        (edgeValue, pointValue, xValue, yValue, idAnchor) = (nil, nil, nil, nil, nil)
+        byUser = true
+    }
     /// The user has scrolled to a target: no longer where the app asked for, and nothing to scroll to.
     mutating func followed(_ id: AnyHashable) {
         guard let base = id.base as? any Hashable else { return }
         identifier = unsafeBitCast(base, to: (any Hashable & Sendable).self)        // Sendable leaves nothing at run time
-        (edgeValue, pointValue, xValue, yValue, idAnchor) = (nil, nil, nil, nil, nil)
-        byUser = true
+        beganDragging()
     }
     public mutating func scrollTo(point: CGPoint) {
         self = Self(request: request &+ 1, idType: idType)
@@ -71,7 +74,10 @@ public struct ScrollPosition: Equatable, @unchecked Sendable {
     }
 
     public static func == (lhs: ScrollPosition, rhs: ScrollPosition) -> Bool {
-        lhs.edgeValue == rhs.edgeValue && lhs.pointValue == rhs.pointValue && lhs.request == rhs.request && lhs.byUser == rhs.byUser
+        lhs.edgeValue == rhs.edgeValue && lhs.pointValue == rhs.pointValue
+            && lhs.xValue == rhs.xValue && lhs.yValue == rhs.yValue
+            && lhs.idAnchor == rhs.idAnchor
+            && lhs.request == rhs.request && lhs.byUser == rhs.byUser
             && lhs.identifier.map { AnyHashable($0) } == rhs.identifier.map { AnyHashable($0) }
     }
 }
@@ -164,15 +170,35 @@ extension ScrollTargetBehavior {
 @available(iOS 17.0, *)
 private final class EncorePositionView: UIView {
     var position: ScrollPosition?
+    private var waiting: NSKeyValueObservation?
     private var applied: ScrollPosition?
+    var dragged: (() -> Void)?
+    private weak var observed: UIScrollView? {
+        didSet {
+            guard oldValue !== observed else { return }
+            oldValue?.panGestureRecognizer.removeTarget(self, action: #selector(didPan(_:)))
+            observed?.panGestureRecognizer.addTarget(self, action: #selector(didPan(_:)))
+            applied = nil
+            waiting = nil
+        }
+    }
+    @objc private func didPan(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        waiting = nil
+        position?.beganDragging()
+        dragged?()
+    }
 
     func apply(_ next: ScrollPosition, animated: Bool) {
+        if position != next { waiting = nil }
         position = next
         DispatchQueue.main.async { [weak self] in self?.scroll(animated: animated) }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        observed = nil
+        waiting = nil
         if window != nil { DispatchQueue.main.async { [weak self] in self?.scroll(animated: false) } }
     }
 
@@ -201,7 +227,21 @@ private final class EncorePositionView: UIView {
     }
 
     private func scroll(animated: Bool) {
-        guard window != nil, let position, position != applied, !position.byUser, let scroll = findScrollView() else { return }
+        guard window != nil, let position else { return }
+        if observed?.window !== window || position != applied { observed = findScrollView() }
+        guard position != applied, !position.byUser, let scroll = observed else { return }
+        if scroll.contentSize == .zero && position.identifier == nil {
+            // Empty lists can remain empty indefinitely. Observe only while
+            // a request is outstanding instead of polling the main queue.
+            if waiting == nil {
+                waiting = scroll.observe(\.contentSize, options: [.new]) { [weak self] _, change in
+                    guard let size = change.newValue, size != .zero else { return }
+                    DispatchQueue.main.async { self?.scroll(animated: animated) }
+                }
+            }
+            return
+        }
+        waiting = nil
         let first = applied == nil
         applied = position
         let inset = scroll.adjustedContentInset
@@ -226,6 +266,7 @@ private final class EncorePositionView: UIView {
             case .trailing: offset.x = rtl ? low.x : high.x
             }
         }
+        guard offset.x.isFinite, offset.y.isFinite, scroll.contentOffset != offset else { return }
         scroll.setContentOffset(offset, animated: animated && !first)
     }
 }
@@ -233,13 +274,15 @@ private final class EncorePositionView: UIView {
 @available(iOS 17.0, *)
 private struct EncorePositionProbe: UIViewRepresentable {
     let position: ScrollPosition
+    let dragged: () -> Void
     func makeUIView(context: Context) -> EncorePositionView {
         let view = EncorePositionView()
         view.isUserInteractionEnabled = false
         return view
     }
     func updateUIView(_ view: EncorePositionView, context: Context) {
-        view.apply(position, animated: context.transaction.animation != nil)
+        view.dragged = dragged
+        view.apply(position, animated: context.transaction.animation != nil && !context.transaction.disablesAnimations && !UIAccessibility.isReduceMotionEnabled)
     }
 }
 
@@ -249,15 +292,27 @@ private struct EncorePositionProbe: UIViewRepresentable {
 @_silgen_name("encore_watch_targets")
 @MainActor private func watchTargets(_ content: AnyView, _ type: any Hashable.Type, _ threshold: Double, _ report: @escaping ([AnyHashable]) -> Void) -> AnyView
 
-private struct EncoreSeenTargets<ID: Hashable>: ViewModifier {
+#if ENCORE_IOS17 || ENCORE_IOS26
+@_silgen_name("encore_watch_layout_targets")
+@MainActor private func watchLayoutTargets<Source: View, ID: Hashable>(_ source: Source, _ type: ID.Type, _ threshold: Double,
+                                                                       _ report: @escaping ([AnyHashable]) -> Void) -> AnyView
+#endif
+
+private struct EncoreSeenTargets<Source: View, ID: Hashable>: View {
+    let source: Source
     let threshold: Double, action: ([ID]) -> Void
     final class Last { var ids: [AnyHashable]? }
     let last = State(initialValue: Last())
-    func body(content: Content) -> some View {
+    var body: some View {
         let last = last.wrappedValue
-        watchTargets(AnyView(content), ID.self, threshold) { ids in
+        let callback: ([AnyHashable]) -> Void = { ids in
             if last.ids != ids { last.ids = ids; action(ids.compactMap { $0.base as? ID }) }
         }
+        #if ENCORE_IOS17 || ENCORE_IOS26
+        return watchLayoutTargets(source, ID.self, threshold, callback)
+        #else
+        return watchTargets(AnyView(source), ID.self, threshold, callback)
+        #endif
     }
 }
 
@@ -283,7 +338,9 @@ private struct EncorePositionModifier: ViewModifier {
     }
     func body(content: Content) -> some View {
         ScrollViewReader { proxy in
-            follow(AnyView(content.background(EncorePositionProbe(position: position))))
+            follow(AnyView(content.background(EncorePositionProbe(position: position) {
+                if !position.byUser { source.wrappedValue.beganDragging() }
+            })))
                 .onAppear { go(proxy) }
                 .onChange(of: position) { _ in go(proxy) }
         }
@@ -291,6 +348,11 @@ private struct EncorePositionModifier: ViewModifier {
     private func follow(_ content: AnyView) -> AnyView {
         guard let type = position.idType, type != Never.self else { return content }
         return followTargets(content, type, anchor) { id, byUser in
+            // Native 17 also reports IDs while settling programmatic scrolls.
+            // Only the passive UIKit pan observation transfers ownership.
+            #if ENCORE_IOS17 || ENCORE_IOS26
+            guard position.byUser else { return }
+            #endif
             if byUser, position.identifier.map({ AnyHashable($0) }) != id { source.wrappedValue.followed(id) }
         }
     }
@@ -305,7 +367,7 @@ extension View {
     @available(iOS 18.0, *)
     public func onScrollTargetVisibilityChange<ID: Hashable>(idType: ID.Type, threshold: Double = 0.5,
                                                              _ action: @escaping ([ID]) -> Void) -> some View {
-        modifier(EncoreSeenTargets(threshold: threshold, action: action))
+        EncoreSeenTargets(source: self, threshold: threshold, action: action)
     }
 
     @available(iOS 17.0, *)
@@ -329,11 +391,26 @@ public struct ScrollContentOffsetAdjustmentBehavior {
 }
 @available(iOS 17.0, *)
 extension Transaction {
+    #if ENCORE_IOS17 || ENCORE_IOS26
+    private enum PreserveVelocity17: SwiftUI.TransactionKey { static let defaultValue = false }
+    private enum OffsetAdjustment17: SwiftUI.TransactionKey {
+        static let defaultValue = EncoreSwiftUIMissing::ScrollContentOffsetAdjustmentBehavior.automatic
+    }
+    public var scrollPositionUpdatePreservesVelocity: Bool {
+        get { self[PreserveVelocity17.self] }
+        set { self[PreserveVelocity17.self] = newValue }
+    }
+    public var scrollContentOffsetAdjustmentBehavior: EncoreSwiftUIMissing::ScrollContentOffsetAdjustmentBehavior {
+        get { self[OffsetAdjustment17.self] }
+        set { self[OffsetAdjustment17.self] = newValue }
+    }
+    #else
     public var scrollTargetAnchor: UnitPoint? { get { nil } set {} }
     public var scrollPositionUpdatePreservesVelocity: Bool { get { false } set {} }
     public var scrollContentOffsetAdjustmentBehavior: EncoreSwiftUIMissing::ScrollContentOffsetAdjustmentBehavior {
         get { .automatic } set {}
     }
+    #endif
 }
 
 // ScrollGeometry's public memberwise initializer. The type lives in shims/subviews/ScrollGeometry.swift and is

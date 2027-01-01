@@ -17,6 +17,7 @@ namespace {
 struct Reader : Demangler {
   struct Start { size_t at; bool inside; };       // inside: one operator made this and something before it
   std::vector<Start> starts;
+  std::vector<size_t> sending;
 
   // Fills in where each list begins and where its `HX` is.
   bool find(StringRef name, unsigned max, size_t *begin, size_t *end, unsigned &count) {
@@ -37,6 +38,17 @@ struct Reader : Demangler {
       const size_t at = Pos, before = NodeStack.size();
       NodePointer node = demangleOperator();
       if (!node) return false;
+      // Swift 6 sending parameters and results carry a compile-time
+      // transfer annotation. Swift 5.9 can represent the underlying
+      // function type. Only remove complete, parsed operators, never a
+      // substring inside an identifier or a symbolic reference.
+      if (Pos == at + 2 && Text[at] == 'Y' &&
+          ((Text[at+1] == 'T' && node->getKind() == Node::Kind::SendingResultFunctionType) ||
+           (Text[at+1] == 'u' && node->getKind() == Node::Kind::Type &&
+            node->getNumChildren() == 1 && node->getChild(0)->getKind() == Node::Kind::Sending))) {
+        if (sending.size() == max) return false;
+        sending.push_back(at);
+      }
       pushNode(node);
       const size_t after = NodeStack.size();
       starts.resize(after);
@@ -52,7 +64,11 @@ struct Reader : Demangler {
 } // namespace
 
 extern "C" __attribute__((visibility("default")))      // to compat.c: the library does not export it
-unsigned encore_pack_conformances(const char *name, size_t length, unsigned max, size_t *begin, size_t *end) {
+unsigned encore_pack_conformances(const char *name, size_t length, unsigned max, size_t *begin, size_t *end,
+                                   size_t *sending, unsigned *annotations) {
   Reader reader; unsigned count = 0;
-  return reader.find(StringRef(name, length), max, begin, end, count) ? count : 0;
+  *annotations = 0;
+  if (!reader.find(StringRef(name, length), max, begin, end, count)) return 0;
+  for (size_t pos : reader.sending) sending[(*annotations)++] = pos;
+  return count;
 }
