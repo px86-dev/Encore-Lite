@@ -320,10 +320,18 @@ def compile_all(work, *, mobile=False, diagnostics=(), ios15=False):
         objects.extend(swiftdata.result())
         objects.extend(sorted((SHIMS / 'mobile').glob('*.c')))
         objects.append(SHIMS / 'modern/runtime/Availability.c')   # `#available` for widget extensions (rewrite_app.py)
-        for source in sorted((SHIMS / 'mobile').glob('*.m')):
+        mobile_sources = sorted((SHIMS / 'mobile').glob('*.m'))
+        if not ios15:
+            import grok_web
+            grok_web.write_header(work)
+            mobile_sources.append(grok_web.GROK / 'GrokWeb.m')
+        for source in mobile_sources:
             obj = work / (source.stem + '.o')
+            extra = ['-iquote', work] if source.name == 'GrokWeb.m' else []
+            if mobile and not ios15 and source.name == 'OSVersion.m':
+                extra.extend(['-DENCORE_SURGE_NE1=1', '-DENCORE_SURGE_NE2=1'])
             run(['clang', *catalyst, '-isysroot', sdk, '-mcpu=apple-a9', '-fobjc-arc', '-fblocks',
-                 '-I', OPUS / 'include', '-O2', '-Wno-deprecated-declarations', '-c', source, '-o', obj])
+                 '-I', OPUS / 'include', *extra, '-O2', '-Wno-deprecated-declarations', '-c', source, '-o', obj])
             target_platform(obj)
             objects.append(obj)
         for source in sorted((SHIMS / 'mobile').glob('*.cpp')):
@@ -416,6 +424,8 @@ exports:
     if mobile:
         compat_symbols.check_system_names()
     link_extra = [*AUDIO_LINK, *(AVIF_LINK if ios15 else ()), '-licucore', '-lc++', '-I', work, '-DENCORE_WIDGET_BINDINGS'] + (['-DENCORE_IOS15'] if ios15 else []) if mobile else []
+    if mobile and not ios15:
+        link_extra.append('-DENCORE_SURGE_NE2=1')
     run(['clang', '-target', 'arm64-apple-macosx14.0', '-mcpu=apple-a9', '-isysroot', sdk, *extra_frameworks, '-F', frameworks,
          '-dynamiclib', '-install_name', install_name,
          '-Wl,-undefined,dynamic_lookup', '-Wl,-not_for_dyld_shared_cache', *reexports,

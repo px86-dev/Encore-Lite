@@ -1,0 +1,157 @@
+[
+  {
+    "sid": 6,
+    "filename": "012m60xn_1iuu.js",
+    "size": 132217,
+    "hash": "5728017f31461eb144a82a129aa77db6ec4c2f230898b71ee9d698b647769650",
+    "edits": [
+      [
+        11340,
+        11341,
+        ");"
+      ],
+      [
+        11298,
+        11305,
+        "static #compatInit0=("
+      ],
+      [
+        367,
+        389,
+        "document.currentScript.gwkOriginalElement"
+      ]
+    ],
+    "output": "1332a8974777b852a3a0bb3e72d2f33ab0978281be54b67b8fa738ff384ddf0c"
+  },
+  {
+    "sid": 54,
+    "filename": "310a2tmzgupl4.js",
+    "size": 34942,
+    "hash": "bd1b9582021cc9d748809c3414e1363026438bb41f8ee257bea3d832b946f29f",
+    "edits": [
+      [
+        29425,
+        29576,
+        "(function fences(s,emit) {\n const start=/```|`[^`\\n]+`/g;\n const block=/```[^\\n]*\\n[\\s\\S]*?(?:\\n|^)```|```[^\\n]*\\n[\\s\\S]*$/my;\n let end=0,out='',m;\n while((m=start.exec(s))){\n   const i=m.index;\n   if(m[0]==='```'){\n     let j=i;\n     while(j>0 && (s[j-1]===' ' || s[j-1]==='\\t'))j--;\n     block.lastIndex=i;\n     if((i!==j && (j===0||/[\\n\\r\\u2028\\u2029]/.test(s[j-1])))||!(m=block.exec(s))){\n        start.lastIndex=i+1;\n        continue;\n     }\n     start.lastIndex=block.lastIndex;\n   }\n   out+=s.slice(end,i)+emit(m[0]);\n   end=start.lastIndex;\n }\n return out+s.slice(end);\n})(e,e=>(t.push(e),`<<CODE_BLOCK_${t.length-1}>>`))"
+      ],
+      [
+        3136,
+        3163,
+        "(function repairUTF16(s) {\n  return s.replace(/[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[\\uD800-\\uDFFF]/g,x=>x.length===2?x:'\\uFFFD');\n})(i.slice(0,r))"
+      ],
+      [
+        367,
+        389,
+        "document.currentScript.gwkOriginalElement"
+      ]
+    ],
+    "output": "201b564107c4074f3b400efa88cd307a159a70c4fe3ee25cf4ca18a8a0758226"
+  },
+  {
+    "sid": 82,
+    "filename": "3-g3vqq3jzu_z.js",
+    "size": 48320,
+    "hash": "bd9c01845720949227fb56db09d7152618656b7e68221ddbdb1394437760af04",
+    "edits": [
+      [
+        3421,
+        3454,
+        "(function dots(s){\n let j=s.length;\n while(j>0&&/[.\\s]/.test(s[j-1]))j--;\n return s.slice(0,j);\n})(a)"
+      ],
+      [
+        2754,
+        2769,
+        "j(e)"
+      ],
+      [
+        2592,
+        2653,
+        "function ascii(s){\n let i=0,j=s.length;\n while(i<j&&s.charCodeAt(i)<=32)i++;\n while(j>i&&s.charCodeAt(j-1)<=32)j--;\n return s.slice(i,j);\n}"
+      ],
+      [
+        367,
+        389,
+        "document.currentScript.gwkOriginalElement"
+      ]
+    ],
+    "output": "64f58baa7e5ede6e1af8dc7935f4beb5b12e721cb97a7f3f4c84828e38e548e7"
+  },
+  {
+    "sid": 94,
+    "filename": "04fnr7d46v407.js",
+    "size": 44461,
+    "hash": "7a6462a19f8ce7ba58c64cc108a5aa948bb509bf3d8e8542bee39586b942c9c4",
+    "edits": [
+      [
+        38196,
+        38308,
+        "/(^|[^$])\\$(?![$\\d])(?=\\S)([^$\\n]*?[^\\s\\\\$])\\$(?![$\\w])/g,\"$1\\\\( $2 \\\\)\""
+      ],
+      [
+        37860,
+        37886,
+        "/[_^&%#]/g,function slash(x,i,s){return i&&s.charCodeAt(i-1)===92?x:'\\\\'+x}"
+      ],
+      [
+        367,
+        389,
+        "document.currentScript.gwkOriginalElement"
+      ]
+    ],
+    "output": "a67b7e3408494984147f38e78fc029eb73e496b007e2cbbbc32204658791a90d"
+  },
+  {
+    "sid": 143,
+    "filename": "0h9crgg28vsdc.js",
+    "size": 59632,
+    "hash": "c24591505ac5afcac042325bbffb93ccdf7f02f7e34e9c612071679e0428b09b",
+    "edits": [
+      [
+        44964,
+        44965,
+        ");"
+      ],
+      [
+        44362,
+        44369,
+        "static #compatInit3=("
+      ],
+      [
+        44361,
+        44362,
+        ");"
+      ],
+      [
+        44340,
+        44347,
+        "static #compatInit2=("
+      ],
+      [
+        44339,
+        44340,
+        ");"
+      ],
+      [
+        44166,
+        44173,
+        "static #compatInit1=("
+      ],
+      [
+        44007,
+        44008,
+        ");"
+      ],
+      [
+        43969,
+        43976,
+        "static #compatInit0=("
+      ],
+      [
+        367,
+        389,
+        "document.currentScript.gwkOriginalElement"
+      ]
+    ],
+    "output": "d50a83ddd5ccd09b7baed7e99419dbcf0e346ac14300064f2b39f6935b780ef5"
+  }
+]

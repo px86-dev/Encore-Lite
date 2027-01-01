@@ -1,0 +1,23 @@
+{
+  "filename": "3z8cqjn02osqw.js",
+  "langs": [
+    "Arabic",
+    "Syriac",
+    "Nko",
+    "Mandaic",
+    "Devanagari",
+    "Bengali",
+    "Gurmukhi",
+    "Gujarati",
+    "Oriya",
+    "Tamil",
+    "Telugu",
+    "Kannada",
+    "Malayalam",
+    "Sinhala",
+    "Myanmar",
+    "Khmer"
+  ],
+  "head": "(\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}|\\p{Extended_Pictographic}\\p{Emoji_Modifier}?\\uFE0F?(?:\\u200D\\p{Extended_Pictographic}\\p{Emoji_Modifier}?\\uFE0F?)*",
+  "tail": ")|[\\p{C}\\p{Default_Ignorable_Code_Point}\\p{Bidi_Control}\\u2800\\u180E\\u3164\\uFFA0]+"
+}

@@ -16,6 +16,10 @@
 #include "../common/ApplicationPath.h"
 #include "ChainedImports.h"
 #include "SectionABI.h"
+#if ENCORE_SURGE_NE2
+extern bool encoreSurgeNE2Eligible(void) __attribute__((visibility("hidden")));
+extern void encoreSurgeNE2ClientSend(const char *, uintptr_t *) __attribute__((visibility("hidden")));
+#endif
 
 #define CONTROL "_$s9WidgetKit13ControlCenterC"
 #define CONTROL_API(X) \
@@ -134,6 +138,9 @@ typedef struct {
     const struct segment_command_64 *link;
     const struct section_64 *got, *lazy, *constants;    // lazy: a second table, for functions, of older linkers
     unsigned widgetKit, intentUI, marketplaceKit, financeKit, intents, foundation, encore, uiKit, concurrency, swiftUI, network, swiftNetwork;
+#if ENCORE_SURGE_NE2
+    unsigned libSystem;
+#endif
     unsigned gotSegment;
     uint32_t minimum;           // the iOS the program was built for, as 0xMMMMmmpp
 } Layout;
@@ -176,6 +183,10 @@ static bool layout(const struct mach_header_64 *mh, Layout *out) {
             const struct dylib_command *lib = (const void *)p;
             ++ordinal;
             if (lc->cmd == LC_LOAD_DYLIB && encoreIsCompatLibrary((const char *)lib + lib->dylib.name.offset)) out->encore = ordinal;
+#if ENCORE_SURGE_NE2
+            if (lc->cmd == LC_LOAD_DYLIB && matches(lib, "/usr/lib/libSystem.B.dylib"))
+                out->libSystem = ordinal;
+#endif
             if (matches(lib, "/System/Library/Frameworks/WidgetKit.framework/WidgetKit"))
                 out->widgetKit = ordinal;
             if (matches(lib, "/System/Library/Frameworks/_AppIntents_SwiftUI.framework/_AppIntents_SwiftUI"))
@@ -394,6 +405,14 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
             free(older);
         }
         uintptr_t *bridge = NULL;
+#if ENCORE_SURGE_NE2
+        // Exclude even frameworks in the same extension. Restrict this to
+        // the already validated, writable, non-lazy client table.
+        const char suffix[] = "/PlugIns/Surge-iOS-NE.appex/Surge-iOS-NE";
+        const bool surge = extension && mh->filetype == MH_EXECUTE && l.libSystem &&
+            strlen(path) >= sizeof(suffix)-1 &&
+            !strcmp(path + strlen(path) - (sizeof(suffix)-1), suffix) && encoreSurgeNE2Eligible();
+#endif
         for (size_t n = bytes / 8, i = 0, second = 0; ; ++i) {
             if (i == n) {
                 if (second++ || !l.lazy) break;
@@ -414,6 +433,10 @@ static void supplyAvailability(const struct mach_header_64 *mh, const char *path
             const char *name = names + ref.name_offset;
             if (!memchr(name, 0, nbytes - ref.name_offset)) continue;
             if (extension) {
+#if ENCORE_SURGE_NE2
+                if (surge && !second && !ref.weak_import && ref.lib_ordinal == l.libSystem)
+                    encoreSurgeNE2ClientSend(name, slots + i);
+#endif
                 if (ref.weak_import && !slots[i]) {
                     uintptr_t api = widgetReference(&l, ref.lib_ordinal, name), empty = 0;
                     if (api) __atomic_compare_exchange_n(slots + i, &empty, api, false,

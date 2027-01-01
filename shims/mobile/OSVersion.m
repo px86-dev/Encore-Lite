@@ -18,6 +18,9 @@
 #include <string.h>
 #include "CompatLibrary.h"
 #include "../common/RequiredVersion.h"
+#if ENCORE_SURGE_NE1
+#import "surge/PacketTunnel.h"
+#endif
 
 static NSOperatingSystemVersion reported;
 static NSString *reportedString;
@@ -63,6 +66,11 @@ static IMP replace(Class cls, SEL sel, IMP imp) {
 
 __attribute__((constructor))
 static void installReportedVersion(void) {
+#if ENCORE_SURGE_NE1
+    // Keep all four system implementations intact in this one extension.
+    // Run before reading the minimum or any troubleshooting override.
+    if (encoreUseNativeSurgeVersion(NSBundle.mainBundle)) return;
+#endif
     NSString *minimum = encoreRequiredVersion(NSBundle.mainBundle.infoDictionary);
     if (!minimum) return;
     NSOperatingSystemVersion target = {[minimum componentsSeparatedByString:@"."][0].integerValue, 9, 9};
