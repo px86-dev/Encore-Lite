@@ -55,12 +55,38 @@ public struct BreatheSymbolEffect: SymbolEffect, IndefiniteSymbolEffect, Discret
     public var byLayer: Self { self }
     public var wholeSymbol: Self { self }
 }
+public struct DrawOnSymbolEffect: SymbolEffect, TransitionSymbolEffect {
+    private var base: AppearSymbolEffect = .appear
+    public init() {}
+    public var configuration: SymbolEffectConfiguration { base.configuration }
+    public var byLayer: Self { var c = self; c.base = base.byLayer; return c }
+    public var wholeSymbol: Self { var c = self; c.base = base.wholeSymbol; return c }
+    public var individually: Self { var c = self; c.base = base.byLayer; return c }
+}
+public struct DrawOffSymbolEffect: SymbolEffect, TransitionSymbolEffect {
+    private var base: DisappearSymbolEffect = .disappear
+    public init() {}
+    public var configuration: SymbolEffectConfiguration { base.configuration }
+    public var byLayer: Self { var c = self; c.base = base.byLayer; return c }
+    public var wholeSymbol: Self { var c = self; c.base = base.wholeSymbol; return c }
+    public var individually: Self { var c = self; c.base = base.byLayer; return c }
+    public var nonReversed: Self { var c = self; c.base = base.up; return c }
+    public var reversed: Self { var c = self; c.base = base.down; return c }
+}
+extension SymbolEffect where Self == DrawOnSymbolEffect {
+    public static var drawOn: Self { Self() }
+}
+extension SymbolEffect where Self == DrawOffSymbolEffect {
+    public static var drawOff: Self { Self() }
+}
 extension SymbolEffectOptions {
     public struct RepeatBehavior: Sendable {
         let count: Int?
         public static var continuous: Self { Self(count: nil) }
         public static func periodic(_ count: Int? = nil, delay: Double? = nil) -> Self { Self(count: count) }
     }
-    public static func `repeat`(_ behavior: SymbolEffectOptions.EncoreSymbols17::RepeatBehavior) -> SymbolEffectOptions { SymbolEffectOptions.default.repeat(behavior) }
+    public static func `repeat`(_ behavior: SymbolEffectOptions.EncoreSymbols17::RepeatBehavior) -> SymbolEffectOptions {
+        behavior.count.map { SymbolEffectOptions.default.repeat($0) } ?? SymbolEffectOptions.default.repeating
+    }
     public func `repeat`(_ behavior: SymbolEffectOptions.EncoreSymbols17::RepeatBehavior) -> SymbolEffectOptions { behavior.count.map { self.repeat($0) } ?? self.repeating }
 }

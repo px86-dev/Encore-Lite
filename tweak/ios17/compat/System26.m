@@ -7,6 +7,7 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
+#if !defined(ENCORE_SYSTEM) || ENCORE_SYSTEM < 17
 // None of the protections of iOS 26 is on.
 extern uint64_t encoreSecurityConfig(void) __asm__("_os_security_config_get");
 EXPORT uint64_t encoreSecurityConfig(void) { return 0; }
@@ -39,6 +40,7 @@ static void setTint(id self, SEL _cmd, id color) { objc_setAssociatedObject(self
 }
 - (instancetype)init { return (id)[EncoreGlassEffect effectWithStyle:0]; }
 @end
+#endif
 
 // Task.immediate starts the task on this very thread. A job that runs clears the thread's current task, which has to be there again afterwards.
 // Its place is one the system keeps for Swift; if it is not what is expected there, the task starts like any other.

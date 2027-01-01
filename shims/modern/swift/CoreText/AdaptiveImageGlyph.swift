@@ -4,6 +4,11 @@
 import Foundation
 import UniformTypeIdentifiers
 
+#if ENCORE_CORETEXT_ATTRS
+@_silgen_name("encore_native_glyph17")
+private func makeGlyph17(_ bytes: UnsafeRawPointer) -> UnsafeRawPointer?
+#endif
+
 extension AttributedString {
     public struct AdaptiveImageGlyph: Codable, Hashable, Equatable, Sendable {
         public init(imageContent: Data) {
@@ -57,10 +62,18 @@ extension AttributedString {
 
         /// A new CTAdaptiveImageGlyph (ObjC) for the content, nil for unusable content.
         static func makeNative(_ content: Data) -> NSObject? {
+            #if ENCORE_CORETEXT_ATTRS
+            let data = content as NSData
+            return withExtendedLifetime(data) {
+                guard let raw = makeGlyph17(Unmanaged.passUnretained(data).toOpaque()) else { return nil }
+                return Unmanaged<NSObject>.fromOpaque(raw).takeRetainedValue()
+            }
+            #else
             guard let cls = NSClassFromString("CTAdaptiveImageGlyph") as? NSObject.Type else { return nil }
             let object = cls.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() as? NSObject
             let result = object?.perform(NSSelectorFromString("initWithImageContent:"), with: content as NSData)
             return result?.takeRetainedValue() as? NSObject
+            #endif
         }
     }
 }

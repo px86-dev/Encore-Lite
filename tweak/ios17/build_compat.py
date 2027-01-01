@@ -52,7 +52,7 @@ MODULES = [
     ('EncorePasskeys', ['missing/frameworks/Passkeys.swift'], 'AuthenticationServices', []),
     ('EncoreIntents', ['mobile/StoreKitTransactions.swift'], None, []),
     ('EncoreStoreAdditions', ['missing/uikit/StoreKitAdditions.swift'], None, []),
-    ('EncoreTraits17', ['../tweak/ios17/compat/Traits17.swift'], 'UIKit', []),
+    ('EncoreTraits17', ['../tweak/ios17/compat/Traits17.swift', '../tweak/ios17/compat/TabTrait26.swift'], 'UIKit', []),
     ('EncoreLockedCamera', ['../tweak/ios17/compat/LockedCamera17.swift'], 'LockedCameraCapture', []),
     ('EncoreParameterDefaults', ['intents/ParameterDefaults.swift'], None, []),
     ('EncoreParameters', ['intents/Parameters.swift'], None, []),
@@ -97,7 +97,13 @@ MODULES = [
     ('EncoreStringSpan', ['missing/runtime/StringSpan.swift'], None, []),
     ('EncoreStoreKit26', ['../tweak/ios17/compat/StoreKit26.swift'], 'StoreKit', []),
     ('EncoreSmall26', ['../tweak/ios17/compat/Small26.swift'], None, []),
-    ('EncoreLineHeight', ['../tweak/ios17/compat/LineHeight26.swift'], 'CoreText', ['-enable-experimental-feature', 'ModuleSelector']),
+    ('EncoreLineHeight', ['modern/swift/CoreText/CoreTextAttributes.swift', 'modern/swift/CoreText/AdaptiveImageGlyph.swift', '../tweak/ios17/compat/LineHeight26.swift'], 'CoreText', ['-DENCORE_CORETEXT_ATTRS']),
+    ('EncoreSearchToolbar26', ['../tweak/ios17/compat/SearchToolbar26.swift'], 'SwiftUI', []),
+    ('EncoreBarBadge26', ['../tweak/ios17/compat/BarBadge26.swift'], 'UIKit', ['-enable-experimental-feature', 'ModuleSelector']),
+    ('EncoreGlassAccessories', ['../tweak/ios17/compat/GlassGeometry17.swift', '../tweak/ios17/compat/GlassAccessories17.swift'], None, []),
+    ('EncoreTipPopover26', ['../tweak/ios17/compat/TipPopover26.swift'], 'TipKit', []),
+    ('EncoreSymbolTransition26', ['../tweak/ios17/compat/SymbolTransition26.swift'], 'UIKit', ['-import-objc-header', str(HERE / 'compat/SymbolTransition26.h')]),
+    ('SFSymbols', ['modern/swift/SFSymbols/SymbolOrder.swift'], 'SFSymbols', []),
 ]
 # Source -> the types in it that iOS 17.0 has.
 DEDUPED = {
@@ -111,6 +117,17 @@ DEDUPED = {
 }
 # iOS 17.0 makes a picture of a resource itself, whose name and bundle are its own business. Pattern -> replacement; each has to be found.
 EDITS = {
+    # Share layout geometry with the modern UIKit overlay; disambiguate the nested LayoutRegion on newer SDKs.
+    'modern/swift/UIKit/Gaps_Layout.swift': [
+        (r'import Foundation', 'import Foundation\nimport UIKit'),
+        (r'AdaptivityAxis: Equatable', 'AdaptivityAxis: Hashable'),
+        (r'extension UIView\.LayoutRegion\.AdaptivityAxis: Hashable \{\}', ''),
+        (r'-> LayoutRegion \{', '-> Self {'),
+        (r'LayoutRegion\(kind:', 'Self(kind:'),
+        (r'\(a: LayoutRegion, b: LayoutRegion\)', '(a: Self, b: Self)'),
+        (r'UIView\.LayoutRegion\b', 'UIView.EncoreUIKit26::LayoutRegion'),
+        (r'controlsKey\(\)', 'UnsafeRawPointer(UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1))'),
+    ],
     # The library for iOS 16 has IndexedEntity itself; here it is the system's.
     'intents/Spotlight.swift': [(r'import CoreSpotlight\n', 'import AppIntents\nimport CoreSpotlight\n')],
     'missing/uikit/UIKitSwift.swift': [(r'(?s)// MARK: - UIPresentationController\.traitOverrides.*?(?=\n// MARK:)', '')],
@@ -136,7 +153,7 @@ private func makePeriod(_ unit: Product.SubscriptionPeriod.Unit, _ value: Int) -
 def folder(name, *without): return [str(p.relative_to(SHIMS)) for p in sorted((SHIMS / name).glob('*.swift')) if p.stem not in without]
 # What only makes iOS 16 behave like 17 is not among them (observation in windows and representables, scroll targets).
 SALVAGED = [
-    ('EncoreSwiftUIMissing', folder('missing/swiftui', 'Controls', 'IntentControls', 'Styles', 'MapKitContent', 'StoreKitSubscriptions'), 'SwiftUI', []),
+    ('EncoreSwiftUIMissing', folder('missing/swiftui', 'Controls', 'Corners26', 'IntentControls', 'Styles', 'MapKitContent', 'StoreKitSubscriptions'), 'SwiftUI', []),
     ('EncoreViews', folder('subviews', 'Concurrency', 'MobileModifiers', 'RepresentableTracking', 'ScrollTargets', 'MobileWindow', 'Window'), 'SwiftUI', ['-DENCORE_MOBILE']),
     ('CoreLocationSeam', ['location/LocationSessions.swift', 'location/Monitor.swift'], 'CoreLocation', ['-import-objc-header', str(SHIMS / 'location/LocationSessions.h')]),
     ('EncoreChartsMissing', ['missing/frameworks/Charts.swift', 'missing/frameworks/ChartsScroll.swift'], 'Charts', []),
@@ -145,8 +162,9 @@ SALVAGED = [
     ('EncoreMapKitMissing', ['missing/swiftui/MapKitContent.swift'], '_MapKit_SwiftUI', []),
     ('EncoreMore17', ['../tweak/ios17/compat/More17.swift'], 'SwiftUI', []),
     ('EncoreTextDirection', ['../tweak/ios17/compat/TextDirection17.swift'], 'SwiftUI', ['-enable-experimental-feature', 'ModuleSelector']),
-    ('EncoreGlass', ['../tweak/ios17/compat/Glass17.swift', '../tweak/ios17/compat/Text26.swift', 'missing/swiftui/Corners26.swift'], 'SwiftUI', ['-enable-experimental-feature', 'ModuleSelector']),
-    ('EncoreCorners', ['missing/uikit/Corners26.swift'], 'UIKit', []),
+    ('EncoreGlass', ['../tweak/ios17/compat/Glass17.swift', '../tweak/ios17/compat/Text26.swift', 'missing/swiftui/Corners26.swift'], 'SwiftUI', ['-enable-experimental-feature', 'ModuleSelector', '-DENCORE_IOS17_GLASS']),
+    ('EncoreGlass26', ['../tweak/ios17/compat/LiquidGlass26.swift', '../tweak/ios17/compat/GlassSurface17.swift'], 'SwiftUI', []),
+    ('EncoreUIKit26', ['../tweak/ios17/compat/UIKit26.swift', 'modern/swift/UIKit/Gaps_Layout.swift'], 'UIKit', ['-enable-experimental-feature', 'ModuleSelector']),
     ('EncoreSpeech', ['missing/frameworks/Speech26.swift'], 'Speech', []),
     ('EncoreIntents26', ['missing/frameworks/Intents26.swift'], 'AppIntents', []),
     ('EncoreWidgets17', ['../tweak/ios17/compat/MoreWidgets17.swift'], 'WidgetKit', []),
@@ -178,14 +196,18 @@ CSOURCES = ['mobile/LocalAuthPolicy.m', 'mobile/ControlTaps.m', 'mobile/SymbolNa
             'missing/small/ToolPicker.m', 'mobile/AsyncIteratorThunk.s', 'mobile/AsyncIteratorThunkSize.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/NewerConstants.m', 'mobile/NewerFunctions.m',
             'mobile/MissingFunctions.c', 'mobile/MissingFunctionThunks.s', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'missing/frameworks/Smaller.c',
             'missing/runtime/Descriptors.s', 'runtime/compat.c', 'missing/uikit/UIKitClasses.m', 'missing/uikit/ServiceClasses.m', 'missing/uikit/AVClasses.m',
-            'mobile/HealthTypes.m', 'missing/frameworks/VisionBridge.m', 'missing/frameworks/GameControllerInteraction.m', 'missing/runtime/ExecutorWitness.c', 'mobile/OSVersion.m', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', '../tweak/ios17/compat/SearchTab17.m', '../tweak/ios17/compat/Resolvers17.s', '../tweak/ios17/compat/StaticArrays17.c', '../tweak/ios17/compat/Descriptors17.s', '../tweak/ios17/compat/ModelContainer17.s', '../tweak/ios17/compat/Finance17.c', '../tweak/ios17/compat/Encore17.c']
+            'mobile/HealthTypes.m', 'missing/frameworks/VisionBridge.m', 'missing/frameworks/GameControllerInteraction.m', 'missing/runtime/ExecutorWitness.c', 'mobile/OSVersion.m', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', '../tweak/ios17/compat/SearchTab17.m', '../tweak/ios17/compat/Resolvers17.s', '../tweak/ios17/compat/StaticArrays17.c', '../tweak/ios17/compat/Descriptors17.s', '../tweak/ios17/compat/ModelContainer17.s', '../tweak/ios17/compat/Finance17.c', '../tweak/ios17/compat/Encore17.c',
+            '../tweak/ios17/compat/SymbolTransition26.m', '../tweak/ios17/compat/GlassChrome17.m', '../tweak/ios17/compat/LiquidGlassUIKit26.m', '../tweak/ios17/compat/FrameworkSymbols26.m', '../tweak/ios17/compat/BackgroundContinued26.m', 'modern/uikit/Controls_Glass.m', 'modern/uikit/Controls_Selectors.m', 'mobile/SymbolTransforms.m']
 # Linked whatever is wanted: they work by themselves.
 ALWAYS = ['TypeNames17', '../tweak/ios17/compat/SwiftDataSystem.c', 'mobile/HookNotice.c', 'mobile/KernelGuards.c', 'mobile/MissingFunctions.c', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'runtime/compat.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/AsyncIteratorThunk.s',
           'mobile/AsyncIteratorThunkSize.c', 'mobile/MissingFunctionThunks.s', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', 'mobile/OSVersion.m',
           '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', 'mobile/LocalAuthPolicy.m', 'mobile/HostHitTest.m', 'mobile/ControlTaps.m', 'mobile/SystemGesture.c',
-          'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/MetalVersions.m',
+          'mobile/SymbolNames.m', 'mobile/SymbolTransforms.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/MetalVersions.m',
           '../tweak/ios17/compat/Period17.c',
-          '../tweak/ios17/compat/Encore17.c']
+          '../tweak/ios17/compat/Encore17.c',
+          '../tweak/ios17/compat/GlassChrome17.m', '../tweak/ios17/compat/LiquidGlassUIKit26.m',
+          '../tweak/ios17/compat/FrameworkSymbols26.m', '../tweak/ios17/compat/BackgroundContinued26.m',
+          'modern/uikit/Controls_Glass.m', 'modern/uikit/Controls_Selectors.m']
 # Exported although iOS 17.0 has them (the reasons are in docs/REWRITE-IOS16.md), and the stand-ins the patcher names.
 FORCED = ['_swift_getAssociatedTypeWitness', '_swift_getAssociatedConformanceWitness', '_swift_getTypeByMangledNameInContext',
           '_swift_getTypeByMangledNameInContextInMetadataState', '_swift_getTypeByMangledNameInContext2',
@@ -216,6 +238,104 @@ if tuple(map(int, VERSION.split('.'))) >= (17, 2):
     ALWAYS.append('../tweak/ios17/compat/ExceptionPorts17.c')
     OWN += ['_%s_%s_exception_ports' % (who, what) for who in ('task', 'thread') for what in ('set', 'swap')]
 STANDINS = ['_encore_async_stub', '_encore_async_fp_stub']
+
+# iOS 26 Liquid Glass, toolbar, TipKit, CoreText and UIKit symbols that apps import directly
+# (including opaque result descriptors and witness tables not always listed in Mac Catalyst stubs).
+TIP_POPOVER = ('_$s7SwiftUI4ViewP6TipKitE07popoverD0_11isPresented16attachmentAnchor9arrowEdge6action'
+               'QrAD0D0_pSg_AA7BindingVySbGSgAA017PopoverAttachmentJ0OAA0L0OSgyAD4TipsO6ActionVctF')
+SUBTITLE = '_$s7SwiftUI4ViewPAAE18navigationSubtitleyQrAA4TextVF'
+GLASS_EFFECT = '_$s7SwiftUI4ViewPAAE11glassEffect_2inQrAA5GlassV_qd__tAA5ShapeRd__lF'
+GLASS_MODIFIERS = {
+    GLASS_EFFECT,
+    '_$s7SwiftUI4ViewPAAE13glassEffectID_2inQrqd__Sg_AA9NamespaceV0F0VtSHRd__s8SendableRd__lF',
+    '_$s7SwiftUI4ViewPAAE16glassEffectUnion2id9namespaceQrqd__Sg_AA9NamespaceV2IDVtSHRd__lF',
+    '_$s7SwiftUI4ViewPAAE21glassEffectTransitionyQrAA05GlasseF0VF',
+}
+BAR_MODIFIERS = {
+    '_$s7SwiftUI26CustomizableToolbarContentPAAE26sharedBackgroundVisibilityyQrAA0H0OF',
+    '_$s7SwiftUI4ViewPAAE12buttonSizingyQrAA06ButtonE0VF',
+    '_$s7SwiftUI4ViewPAAE03tabC15BottomAccessory7contentQrqd__yXE_tAaBRd__lF',
+    '_$s7SwiftUI4ViewPAAE03tabC15BottomAccessory9isEnabled7contentQrSb_qd__yXEtAaBRd__lF',
+    '_$s7SwiftUI4ViewPAAE21scrollEdgeEffectStyle_3forQrAA06ScrollefG0VSg_AA0E0O3SetVtF',
+    '_$s7SwiftUI4ViewPAAE22scrollEdgeEffectHidden_3forQrSb_AA0E0O3SetVtF',
+    '_$s7SwiftUI4ViewPAAE22tabBarMinimizeBehavioryQrAA03TabefG0VF',
+    '_$s7SwiftUI4ViewPAAE26listSectionIndexVisibilityyQrAA0G0OF',
+    '_$s7SwiftUI4ViewPAAE21sliderThumbVisibilityyQrAA0F0OF',
+}
+SEARCH_MODIFIERS = {
+    '_$s7SwiftUI4ViewPAAE21searchToolbarBehavioryQrAA06SearcheF0VF',
+    '_$s7SwiftUI14ToolbarContentPAAE12axisBehavioryQrAA0c8ItemAxisF0VF',
+    '_$s7SwiftUI14ToolbarContentPAAE18visibilityPriorityyQrAA0c14ItemVisibilityF0VF',
+    '_$s7SwiftUI26CustomizableToolbarContentPAAE12axisBehavioryQrAA0d8ItemAxisG0VF',
+    '_$s7SwiftUI26CustomizableToolbarContentPAAE18visibilityPriorityyQrAA0d14ItemVisibilityG0VF',
+}
+LINE_KEY = '_$s10Foundation15AttributeScopesO8CoreTextE0dE10AttributesV010LineHeightB0O'
+REQUIRED_UI = {
+    SUBTITLE, SUBTITLE + 'QOMQ',
+    TIP_POPOVER, TIP_POPOVER + 'QOMQ',
+    '_$sSo20CTAdaptiveImageGlyphC8CoreTextE09_adaptivebC014convertingFromAB10Foundation16AttributedStringVACE08AdaptivebC0V_tFZ',
+    '_OBJC_CLASS_$_UIBackgroundExtensionView', '_OBJC_METACLASS_$_UIBackgroundExtensionView',
+    '_$s7SwiftUI4ViewPAAE25backgroundExtensionEffect9isEnabledQrSb_tF',
+    '_$s7SwiftUI4ViewPAAE25backgroundExtensionEffect9isEnabledQrSb_tFQOMQ',
+    '_$s7SwiftUI6ButtonVA2A07DefaultC5LabelVRszrlE4role6actionACyAEGAA0C4RoleV_yyctcfC',
+    '_$s7SwiftUI10ButtonRoleV5closeACvgZ', '_$s7SwiftUI10ButtonRoleV7confirmACvgZ',
+    '_$s7SwiftUI31TabViewBottomAccessoryPlacementOMn',
+    '_$s7SwiftUI12ButtonSizingVMn',
+    '_$s7SwiftUI23DefaultGlassEffectShapeVACycfC',
+    '_$s7SwiftUI23DefaultGlassEffectShapeVMa',
+    '_$s7SwiftUI23DefaultGlassEffectShapeVMn',
+    '_$s7SwiftUI16GlassButtonStyleVyAcA0C0VcfC',
+    '_$s7SwiftUI20PrimitiveButtonStylePA2A05GlassdE0VRszrlE5glassAEvgZ',
+    '_$s7SwiftUI20PrimitiveButtonStylePA2A014GlassProminentdE0VRszrlE05glassG0AEvgZ',
+    '_$s7SwiftUI20PrimitiveButtonStylePA2A05GlassdE0VRszrlE5glassyAeA0F0VFZ',
+    '_$s7SwiftUI5GlassV5clearACvgZ', '_$s7SwiftUI5GlassV7regularACvgZ',
+    '_$s7SwiftUI5GlassV4tintyAcA5ColorVSgF', '_$s7SwiftUI5GlassV11interactiveyACSbF',
+    '_OBJC_CLASS_$_UIGlassEffect', '_OBJC_METACLASS_$_UIGlassEffect',
+    '_OBJC_CLASS_$_UIGlassContainerEffect', '_OBJC_METACLASS_$_UIGlassContainerEffect',
+    '_OBJC_CLASS_$_UIScrollEdgeEffect', '_OBJC_METACLASS_$_UIScrollEdgeEffect',
+    '_OBJC_CLASS_$_UIScrollEdgeEffectStyle', '_OBJC_METACLASS_$_UIScrollEdgeEffectStyle',
+    '_OBJC_CLASS_$_UIScrollEdgeElementContainerInteraction', '_OBJC_METACLASS_$_UIScrollEdgeElementContainerInteraction',
+    '_OBJC_CLASS_$_UITabAccessory', '_OBJC_METACLASS_$_UITabAccessory',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV5glassAEyFZ',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV14prominentGlassAEyFZ',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV10clearGlassAEyFZ',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV19prominentClearGlassAEyFZ',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV23symbolContentTransitionSo08UISymboleF0CSgvg',
+    '_$sSo8UIButtonC5UIKitE13ConfigurationV23symbolContentTransitionSo08UISymboleF0CSgvs',
+    '_$s7SwiftUI21SearchToolbarBehaviorV4hash4intoys6HasherVz_tF',
+    '_$s7SwiftUI21SearchToolbarBehaviorV9hashValueSivg',
+    '_$s7SwiftUI21SearchToolbarBehaviorV8minimizeACvgZ',
+    '_$s7SwiftUI21SearchToolbarBehaviorV9automaticACvgZ',
+    '_$s7SwiftUI21SearchToolbarBehaviorVMa',
+    '_$s7SwiftUI22ToolbarDefaultItemKindV6searchACvgZ',
+    '_$s7SwiftUI18DefaultToolbarItemV4kind9placementAcA0dcE4KindV_AA0dE9PlacementVtcfC',
+    '_$s7SwiftUI18DefaultToolbarItemVAA0D7ContentAAMc',
+    '_$s7SwiftUI18DefaultToolbarItemVMa', '_$s7SwiftUI18DefaultToolbarItemVMn',
+    '_$s7SwiftUI13ToolbarSpacerVAA012CustomizableC7ContentAAWP',
+    '_$s7SwiftUI12TupleContentVMa', '_$s7SwiftUI12TupleContentVMn',
+    '_$s7SwiftUI12TupleContentVyxxQp_QPGAA4ViewAARvzAaERzlMc',
+    '_$s7SwiftUI13ToolbarSpacerV_9placementAcA0D6SizingV_AA0C13ItemPlacementVtcfC',
+    '_$s7SwiftUI12SpacerSizingV5fixedACvgZ',
+    '_$s6TipKit0A0PAAE16resetEligibilityyyYaF',
+    '_$s6TipKit0A0PAAE16resetEligibilityyyYaFTu',
+    '_$s6TipKit0A23UIPopoverViewControllerC_10sourceItem13actionHandlerAcA0A0_p_So0c12Presentatione6SourceG0_pyAA4TipsO6ActionVctcfC',
+    '_OBJC_CLASS_$_UISymbolContentTransition', '_OBJC_METACLASS_$_UISymbolContentTransition',
+    '_$sSo25UISymbolContentTransitionC5UIKitE_7optionsAB7Symbols0bC12SymbolEffect_AE0gH0p_AE0gH7OptionsVtcfC',
+    '_$sSo10UITextViewC5UIKitE14selectedRangesSaySo8_NSRangeVGvg',
+    '_$sSo10UITextViewC5UIKitE14selectedRangesSaySo8_NSRangeVGvs',
+    '_$sSo6UIViewC5UIKitE10edgeInsets3forSo06UIEdgeD0VAbCE12LayoutRegionV_tF',
+    '_$sSo6UIViewC5UIKitE12LayoutRegionVMa',
+    '_$sSo6UIViewC5UIKitE12LayoutRegionV3bar6onEdge6extentAESo06UIRectG0V_12CoreGraphics7CGFloatVtFZ',
+    '_OBJC_CLASS_$_BGContinuedProcessingTask', '_OBJC_METACLASS_$_BGContinuedProcessingTask',
+    '_OBJC_CLASS_$_BGContinuedProcessingTaskRequest', '_OBJC_METACLASS_$_BGContinuedProcessingTaskRequest',
+    '_WKWebsiteDataTypeScreenTime', '_os_security_config_get',
+    '_CADynamicRangeAutomatic', '_CADynamicRangeStandard', '_CADynamicRangeConstrainedHigh', '_CADynamicRangeHigh',
+}
+REQUIRED_UI.update(s for m in (GLASS_MODIFIERS | BAR_MODIFIERS | SEARCH_MODIFIERS) for s in (m, m + 'QOMQ'))
+REQUIRED_UI.update(LINE_KEY + suffix for suffix in (
+    '13runBoundariesAA16AttributedStringV0b3RunJ0OSgvgZ',
+    '13runBoundariesAA16AttributedStringV0b3RunJ0OSgvpZMV',
+    '4nameSSvgZ', '4nameSSvpZMV', 'AA19AttributedStringKeyADMc', 'Ma', 'Mn', 'N'))
 
 
 def defined_names(path):        # also those that only are another name of something the system has ("I")
@@ -260,6 +380,7 @@ def main():
     # What real apps name, and what iOS 18.6 has: the SDK's stubs leave many names out.
     wanted |= {l.split()[0] for l in (SHIMS / 'missing/wanted.txt').read_text().splitlines() if l.strip()}
     wanted |= set((HERE / 'sdk-names.txt').read_text().split())         # which the SDK of iOS lists and the Mac's does not
+    wanted |= REQUIRED_UI
     exists18 = set((REF.parent / '18.6/have.txt').read_text().split('\n'))
     def source(s):          # @State is a macro in the SDK, and its plug-in comes with Xcode only. The type under it does the same.
         path = edited(s); text = path.read_text(); plain = re.sub(r'@State\b', '@EncorePlainState', text)
@@ -473,7 +594,9 @@ def main():
         real = set(defined_names(OUT / 'EncoreApps17.dylib'))
         hidden = [n for n in [*have, *FORCED, *REPLACED.values(), *OWN, *STANDINS] if n not in real]
         for n in hidden: print('HIDDEN', n)
-        code = bool(hidden)
+        missing_ui = sorted(REQUIRED_UI - have17 - real)
+        for n in missing_ui: print('MISSING UI', n)
+        code = bool(hidden or missing_ui)
     # iOS 18 split these off libswiftDarwin, which iOS 17.0 has whole.
     darwin = REF / 'tbds/libswiftDarwin.dylib.tbd'
     split = set()

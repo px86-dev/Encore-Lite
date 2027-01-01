@@ -39,8 +39,24 @@ const char *encore_older_symbol_name(const char *name) {
     return found ? found[1] : name ? EncoreNearestSymbol(name) : NULL;
 }
 
+#if ENCORE_SYSTEM >= 17
+extern void *encore_nearest_symbol17(const char *source, const char *hint);
+#endif
+
 static NSString *EncoreOlderSymbolName(NSString *name) {
     const char *older = [name isKindOfClass:NSString.class] ? encore_older_symbol_name(name.UTF8String) : NULL;
+#if ENCORE_SYSTEM >= 17
+    if ([name isKindOfClass:NSString.class] && name.length && name.UTF8String) {
+        // Try the on-device base after the requested glyph failed. Do not
+        // disturb a renamed symbol's exact match.
+        const char *key = name.UTF8String;
+        if (!bsearch(key, EncoreSymbolNames, sizeof EncoreSymbolNames / sizeof *EncoreSymbolNames,
+                     sizeof *EncoreSymbolNames, EncoreSymbolCompare)) {
+            NSString *candidate = (__bridge_transfer NSString *)encore_nearest_symbol17(key, older);
+            if (candidate) return candidate;
+        }
+    }
+#endif
     return older ? @(older) : nil;
 }
 

@@ -23,6 +23,7 @@ extension TupleContent: View where repeat each Content: View {
 }
 
 // MARK: - Glass
+#if !ENCORE_IOS17_GLASS
 
 public struct Glass: Equatable, Sendable {
     enum Kind { case regular, clear, identity }
@@ -253,6 +254,7 @@ extension View {
     nonisolated public func navigationSubtitle(_ subtitleKey: LocalizedStringKey) -> some View { self }
     @_disfavoredOverload nonisolated public func navigationSubtitle<S: StringProtocol>(_ subtitle: S) -> some View { self }
 }
+#endif
 extension Font {
     public func bold(_ isActive: Bool) -> Font { isActive ? bold() : self }
     public func italic(_ isActive: Bool) -> Font { isActive ? italic() : self }

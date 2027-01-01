@@ -1,4 +1,19 @@
 // The height of a line of text (iOS 26). Module CoreText (module-abi-name), where Apple has it.
+#if ENCORE_CORETEXT_ATTRS
+import Foundation
+
+// Compiled alongside CoreTextAttributes.swift so the view modifier and attributed-run key
+// share the same Codable storage and public LineHeight metadata.
+@_silgen_name("encore_line_height_rule")
+public func encoreLineHeightRule(_ height: AttributedString.LineHeight, _ factor: inout CGFloat, _ points: inout CGFloat) {
+    switch height.baselineInterval {
+    case .variable: (factor, points) = (0, 0)
+    case .multiple(let value): (factor, points) = (value, 0)
+    case .leading(let value): (factor, points) = (1, value)
+    case .exact(let value): (factor, points) = (0, value)
+    }
+}
+#else
 import CoreText
 import Foundation
 
@@ -26,3 +41,4 @@ public func encoreLineHeightRule(_ height: AttributedString.EncoreLineHeight::Li
     case .exact(let value): (factor, points) = (0, value)
     }
 }
+#endif

@@ -28,8 +28,12 @@ extension Edge.EncoreGlass::Corner {
         public init(integerLiteral value: Int) { amount = CGFloat(value) }
         init(_ amount: CGFloat, follows: Bool) { self.amount = amount; self.follows = follows }
         public static func fixed(_ radius: CGFloat) -> Self { Self(radius, follows: false) }
-        public static var concentric: Self { Self(20, follows: true) }
-        public static func concentric(minimum: Self? = nil) -> Self { Self(minimum?.amount ?? 20, follows: true) }
+        public static var concentric: Self { Self(0, follows: true) }
+        public static func concentric(minimum: Self? = nil) -> Self { Self(minimum?.amount ?? 0, follows: true) }
+        func resolved(limit: CGFloat) -> CGFloat {
+            let fallback = follows ? min(24, limit * 0.7) : 0
+            return min(limit, max(fallback, amount.isFinite ? max(0, amount) : 0))
+        }
         public var animatableData: AnimatableData {
             get { AnimatableData(value: Double(amount)) }
             set { amount = CGFloat(newValue.value) }
@@ -80,12 +84,16 @@ public struct RoundedRectangularShapeCorners: Sendable, Hashable, Animatable {
     }
 
     func path(in rect: CGRect) -> Path {
+        guard !rect.isEmpty, !rect.isInfinite else { return Path() }
+        let limit = min(rect.width, rect.height) / 2
+        let tl = topLeading.resolved(limit: limit), tr = topTrailing.resolved(limit: limit)
+        let bl = bottomLeading.resolved(limit: limit), br = bottomTrailing.resolved(limit: limit)
         // Radii that do not fit are made smaller together, as UIBezierPath and CSS do.
-        let sums = [topLeading.radius + topTrailing.radius, bottomLeading.radius + bottomTrailing.radius].map { $0 / max(rect.width, 0.001) }
-            + [topLeading.radius + bottomLeading.radius, topTrailing.radius + bottomTrailing.radius].map { $0 / max(rect.height, 0.001) }
+        let sums = [tl + tr, bl + br].map { $0 / max(rect.width, 0.001) }
+            + [tl + bl, tr + br].map { $0 / max(rect.height, 0.001) }
         let scale = 1 / max(1, sums.max() ?? 1)
-        return UnevenRoundedRectangle(topLeadingRadius: topLeading.radius * scale, bottomLeadingRadius: bottomLeading.radius * scale,
-                                      bottomTrailingRadius: bottomTrailing.radius * scale, topTrailingRadius: topTrailing.radius * scale, style: .continuous).path(in: rect)
+        return UnevenRoundedRectangle(topLeadingRadius: tl * scale, bottomLeadingRadius: bl * scale,
+                                      bottomTrailingRadius: br * scale, topTrailingRadius: tr * scale, style: .continuous).path(in: rect)
     }
 }
 
@@ -118,7 +126,8 @@ nonisolated public struct _ContainerRoundedRectangularShapeModifier<Shape: Encor
     public func body(content: Content) -> some View { content.modifier(_ContainerShapeModifier(shape: shape)) }
 }
 
-public struct ConcentricRectangle: Shape, Animatable {
+public struct ConcentricRectangle: Shape, Animatable, Sendable {
+    public typealias CornerStyle = Edge.EncoreGlass::Corner.Style
     var corners: EncoreGlass::RoundedRectangularShapeCorners
     var isUniform = false
     public init() { corners = .concentric }
@@ -150,8 +159,10 @@ public struct ConcentricRectangle: Shape, Animatable {
         corners = .init(topLeading: topLeadingCorner, topTrailing: uniformTrailingCorners, bottomLeading: bottomLeadingCorner, bottomTrailing: uniformTrailingCorners)
     }
     nonisolated public func path(in rect: CGRect) -> Path {
+        guard !rect.isEmpty, !rect.isInfinite else { return Path() }
         guard isUniform else { return corners.path(in: rect) }
-        let most = [corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing].map(\.radius).max() ?? 0
+        let limit = min(rect.width, rect.height) / 2
+        let most = [corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing].map { $0.resolved(limit: limit) }.max() ?? 0
         return EncoreGlass::RoundedRectangularShapeCorners.fixed(most).path(in: rect)
     }
     public var animatableData: AnimatableData {
@@ -165,6 +176,12 @@ public struct ConcentricRectangle: Shape, Animatable {
         public static func - (a: AnimatableData, b: AnimatableData) -> AnimatableData { AnimatableData(values: a.values - b.values) }
         public mutating func scale(by rhs: Double) { values.scale(by: rhs) }
         public var magnitudeSquared: Double { values.magnitudeSquared }
+    }
+}
+
+extension Shape where Self == EncoreGlass::ConcentricRectangle {
+    public static func rect(corners: EncoreGlass::ConcentricRectangle.CornerStyle, isUniform: Bool = false) -> Self {
+        Self(corners: corners, isUniform: isUniform)
     }
 }
 

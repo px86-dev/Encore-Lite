@@ -21,7 +21,9 @@ extension Font {
         if let size = ContentSizeCategory(traits.preferredContentSizeCategory) { values.sizeCategory = size }
         if traits.legibilityWeight == .bold { values.legibilityWeight = .bold }
         let font = encorePlatformFont(in: values.fontResolutionContext)
-        return Font(CTFontCreateCopyWithAttributes(font, CTFontGetSize(font) * factor, nil, nil))
+        let size = CTFontGetSize(font) * factor
+        guard size.isFinite && size > 0 else { return self }
+        return Font(CTFontCreateCopyWithAttributes(font, size, nil, nil))
     }
 
     public struct Resolved: Hashable, @unchecked Sendable {
@@ -87,7 +89,7 @@ private struct LineHeightLook: ViewModifier {
         let font = (font ?? values.font ?? .body).encorePlatformFont(in: values.fontResolutionContext)
         let own = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
         let wanted = CTFontGetSize(font) * factor + points
-        let applies = wanted > 0 && own > 0
+        let applies = wanted.isFinite && wanted > 0 && own.isFinite && own > 0
         return content
             .environment(\.lineSpacing, applies ? max(0, wanted - own) : values.lineSpacing)
             .environment(\._lineHeightMultiple, applies && wanted < own ? wanted / own : values._lineHeightMultiple)
