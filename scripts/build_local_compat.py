@@ -320,9 +320,14 @@ def compile_all(work, *, mobile=False, diagnostics=(), ios15=False):
         objects.extend(swiftdata.result())
         objects.extend(sorted((SHIMS / 'mobile').glob('*.c')))
         objects.append(SHIMS / 'modern/runtime/Availability.c')   # `#available` for widget extensions (rewrite_app.py)
-        for source in sorted((SHIMS / 'mobile').glob('*.m')):
+        mobile_sources = sorted((SHIMS / 'mobile').glob('*.m'))
+        if not ios15:
+            import grok_web
+            grok_web.write_header(work)
+            mobile_sources.append(grok_web.GROK / 'GrokWeb.m')
+        for source in mobile_sources:
             obj = work / (source.stem + '.o')
-            extra = []
+            extra = ['-iquote', work] if source.name == 'GrokWeb.m' else []
             if mobile and not ios15 and source.name == 'OSVersion.m':
                 extra.extend(['-DENCORE_SURGE_NE1=1', '-DENCORE_SURGE_NE2=1'])
             run(['clang', *catalyst, '-isysroot', sdk, '-mcpu=apple-a9', '-fobjc-arc', '-fblocks',

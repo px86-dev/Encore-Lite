@@ -2,6 +2,7 @@
 
 | Part | From | License |
 | --- | --- | --- |
+| `third_party/acorn/parse.js` | [Acorn](https://github.com/acornjs/acorn) 8.19.2, bundled locally for the Grok script parser | MIT, `third_party/acorn/LICENSE` (also embedded) |
 | `third_party/ipadecrypt-helper/` | [londek/ipadecrypt](https://github.com/londek/ipadecrypt) | MIT, `third_party/ipadecrypt-helper/LICENSE` |
 | `shims/observation/` | [Swift](https://github.com/swiftlang/swift), modified | Apache 2.0 with Runtime Library Exception, `docs/licenses/swift.txt` |
 | `scripts/modern/swiftrt/proto/` | Ports of parts of the Swift 6.4 runtime and standard library, modified | same |
