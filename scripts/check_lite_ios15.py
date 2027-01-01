@@ -75,7 +75,31 @@ def check(path, allow_missing=False):
     return summary, missing
 
 
+def check_conformances(library):
+    """A conformance that the SDK's own type already has is left out of our object file, and the warning is off (Gradient as a ShapeStyle ended
+    ChatGPT, issue 258). Such a type has to be declared in a stub module (shims/older15/swiftui/stub). Here each one written down is looked for."""
+    wanted = {}
+    for source in sorted((ROOT / 'shims/older15').rglob('*.swift')):
+        for kind, protocols in re.findall(r'^(?:@\S+ )*extension ((?:\w|\.|::)+)\s*:(?!:)\s*((?:\w|::|[., &@])+?)\s*(?:where\b[^{]*)?\{', source.read_text(), re.M):
+            for protocol in {'Codable': 'Encodable, Decodable'}.get(protocols, protocols).replace('Codable', 'Encodable, Decodable').split(','):
+                protocol = protocol.replace('@unchecked', '').replace('@retroactive', '').strip()
+                if protocol not in ('Sendable', '') and not kind.startswith(('EncoreToolbar', 'EncoreCommands')):        # no record; gets another name (build_missing.py)
+                    wanted[re.split(r'[.:]+', kind)[-1], re.split(r'[.:]+', protocol)[-1]] = source
+    names = [n for n in subprocess.check_output(['nm', '-j', library], text=True).split() if n.endswith('Mc')]
+    spelled = subprocess.run(['xcrun', 'swift-demangle', '-compact'], input='\n'.join(names), capture_output=True, text=True, check=True).stdout
+    there = set()
+    for line in spelled.splitlines():
+        found = re.match(r'protocol conformance descriptor for (?:<.*?> (?:< where .*?> )?)?(.+?) : ([\w.]+)', re.sub(r'\(extension in \w+\):', '', line))
+        if found:
+            there.add((re.sub(r'<.*', '', found[1]).split('.')[-1], found[2].split('.')[-1]))
+    lost = sorted('%s: %s (%s)' % (*pair, wanted[pair].name) for pair in wanted if pair not in there)
+    print(f'{len(wanted) - len(lost)} of {len(wanted)} conformances written for iOS 15 are in the library')
+    return lost
+
+
 main = check(MAIN)
+if lost := check_conformances(MAIN):
+    raise SystemExit('Conformances left out by the compiler: ' + ', '.join(lost))
 (out / 'ios15-imports.txt').write_text('\n'.join(main[0] + [''] + main[1]) + '\n')
 companion_lines = []
 for path in COMPANIONS:

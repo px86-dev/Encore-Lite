@@ -104,6 +104,9 @@ private let encoreDetents = EncoreDetentTable()
     override func forwardingTarget(for selector: Selector!) -> Any? { previous?.responds(to: selector) == true ? previous : super.forwardingTarget(for: selector) }
 }
 
+@_silgen_name("encoreSheetDidAttach")
+private func sheetDidAttach(_ sheet: UIViewController)
+
 final class EncoreSheetFinder: UIView {
     var apply: (@MainActor (UISheetPresentationController, Bool) -> Void)?
     private var shown = false
@@ -117,7 +120,10 @@ final class EncoreSheetFinder: UIView {
             if let controller = current as? UIViewController {
                 var top = controller
                 while let parent = top.parent { top = parent }
-                if top.presentingViewController != nil, let sheet = top.presentationController as? UISheetPresentationController { apply?(sheet, shown) }
+                if top.presentingViewController != nil, let sheet = top.presentationController as? UISheetPresentationController {
+                    apply?(sheet, shown)
+                    if !shown, window != nil { sheetDidAttach(top) }
+                }
                 return
             }
             responder = current.next

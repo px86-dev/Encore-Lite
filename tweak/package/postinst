@@ -12,6 +12,11 @@ case "$(uname -r)" in
 22.*) more=CommCenter; jobs="dev.encore.widget-memory dev.encore.patch" ;;
 *) more=; jobs="dev.encore.widget-memory dev.encore.patch" ;;
 esac
+# Both of these do nothing on another iOS, and would still be loaded: one into CommCenter, the other into every app. A CoreFoundationVersion range
+# in the filter would be the usual way, but ElleKit (not RootHide's) takes the first number for both ends, and then never loads the library, on iOS 16 either.
+[ -n "$more" ] || for name in EncoreCellular EncoreUIKit16; do
+    rm -f "@ROOT@/Library/MobileSubstrate/DynamicLibraries/$name.dylib" "@ROOT@/Library/MobileSubstrate/DynamicLibraries/$name.plist"
+done
 for name in installd appstored AppStore TestFlight $more installcoordinationd com.apple.MobileInstallationHelperService; do
     killall -9 "$name" 2>/dev/null
 done

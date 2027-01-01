@@ -10,6 +10,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include "../common/PrimaryAction.h"
 
 enum {
     kVoid, kObject, kInteger, kDouble, kPoint, kSize, kRect, kInsets,
@@ -25,12 +26,6 @@ static const StandIn kGenerated[] = {
 // -updateTraitsIfNeeded (iOS 17): "propagate trait changes now". iOS 16 delivers
 // trait changes synchronously when the hierarchy changes, so nothing is pending.
 static void encoreNothing(id self, SEL _cmd) {}
-
-// -performPrimaryAction (iOS 17.4): controls send their primary action only while enabled.
-static void encorePerformPrimaryAction(id self, SEL _cmd) {
-    UIControl *control = (UIControl *)self;
-    if (control.enabled) [control sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
-}
 
 static IMP implementation(const StandIn *entry) {
     const void *key = sel_registerName(entry->getter);
@@ -126,6 +121,26 @@ static void symbolImageCompletion(id self, SEL cmd, id image, id transition, id 
     completeSymbol(self, nil, transition, done);
 }
 
+// Layout guides are never nil: an app puts constraints on them, and those throw (Windows App, issue 244).
+// The tab bar controller's (iOS 26) is what the tab bar leaves free.
+static id contentGuide(UITabBarController *self, SEL cmd) {
+    UILayoutGuide *guide = objc_getAssociatedObject(self, cmd);
+    if (guide.owningView == self.view && guide) return guide;
+    UIView *view = self.view; UILayoutGuide *safe = view.safeAreaLayoutGuide;
+    guide = [UILayoutGuide new];
+    guide.identifier = @"EncoreTabContent";
+    [view addLayoutGuide:guide];
+    NSLayoutConstraint *bottom = [guide.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor];
+    bottom.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[[guide.topAnchor constraintEqualToAnchor:safe.topAnchor], [guide.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+                                              [guide.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor], bottom]];
+    if ([self.tabBar isDescendantOfView:view]) [guide.bottomAnchor constraintLessThanOrEqualToAnchor:self.tabBar.topAnchor].active = YES;
+    objc_setAssociatedObject(self, cmd, guide, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return guide;
+}
+static id safeGuide(UIView *self, SEL cmd) { return self.safeAreaLayoutGuide; }
+static id safeGuideFor(UIView *self, SEL cmd, id region) { return self.safeAreaLayoutGuide; }
+
 static void checkGrammar(id self, SEL cmd, NSString *text, NSRange range, BOOL wait, void (^done)(NSArray *)) {
     if (done) dispatch_async(dispatch_get_main_queue(), ^{ done(@[]); });
 }
@@ -152,6 +167,9 @@ static void installMissingUIKitSelectors(void) {
         {"UIImageView", "setSymbolImage:withContentTransition:options:completion:", (IMP)symbolImageCompletion, "v@:@@@@?"},
         {"UIBarButtonItem", "setSymbolImage:withContentTransition:", (IMP)symbolImage, "v@:@@"},
         {"UIBarButtonItem", "setSymbolImage:withContentTransition:options:", (IMP)symbolImageOptions, "v@:@@@"},
+        {"UITabBarController", "contentLayoutGuide", (IMP)contentGuide, "@@:"},
+        {"UIWindow", "safeAreaAspectFitLayoutGuide", (IMP)safeGuide, "@@:"},
+        {"UIView", "layoutGuideForLayoutRegion:", (IMP)safeGuideFor, "@@:@"},
         {"UITextChecker", "requestGrammarCheckingOfString:range:waitForAllResults:completionHandler:", (IMP)checkGrammar, "v@:@{_NSRange=QQ}B@?"},
     };
     for (size_t i = 0; i < sizeof explicitOnes / sizeof *explicitOnes; i++) {

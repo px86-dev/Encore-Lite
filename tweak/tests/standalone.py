@@ -62,7 +62,8 @@ def check(ipa, app_name, minimums):
             kind = struct.unpack_from('<I', data, 12)[0]
             if n == 'Frameworks/e/EncoreApps16.dylib' or any(not isinstance(c, bytes) and c[2].endswith('/EncoreApps16.dylib') for c in raw):
                 try:
-                    hooked = {e['name'] for e in macho.parse_imports(data)['entries']} & {'_swift_getGenericMetadata', '_swift_getWitnessTable'}
+                    hooked = {e['name'] for e in macho.parse_imports(data)['entries'] if not (e['libpath'] or '').endswith('/EncoreApps16.dylib')} &       \
+                        {'_swift_getGenericMetadata', '_swift_getWitnessTable'}
                 except ValueError as e:
                     hooked = {str(e)} if n.startswith('Frameworks/e/') else set()
                 bad += ['%s: calls %s, which has to be hooked' % (n, h) for h in hooked]

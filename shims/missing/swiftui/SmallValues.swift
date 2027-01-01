@@ -86,3 +86,37 @@ extension UIViewControllerRepresentableContext {
         completion?()
     }
 }
+
+// How far the corners of the window reach into a view (iOS 26). There are no window controls to stay clear of.
+@frozen public struct RectangleCornerInsets: Hashable, Sendable {
+    public var topLeading: CGSize, topTrailing: CGSize, bottomLeading: CGSize, bottomTrailing: CGSize
+    public init() { self.init(topLeading: .zero, topTrailing: .zero, bottomLeading: .zero, bottomTrailing: .zero) }
+    public init(topLeading: CGSize, topTrailing: CGSize, bottomLeading: CGSize, bottomTrailing: CGSize) {
+        (self.topLeading, self.topTrailing, self.bottomLeading, self.bottomTrailing) = (topLeading, topTrailing, bottomLeading, bottomTrailing)
+    }
+    public static func == (a: Self, b: Self) -> Bool {
+        a.topLeading == b.topLeading && a.topTrailing == b.topTrailing && a.bottomLeading == b.bottomLeading && a.bottomTrailing == b.bottomTrailing
+    }
+    public func hash(into hasher: inout Hasher) {
+        for size in [topLeading, topTrailing, bottomLeading, bottomTrailing] { hasher.combine(size.width); hasher.combine(size.height) }
+    }
+}
+extension GeometryProxy {
+    public var containerCornerInsets: EncoreSwiftUIMissing::RectangleCornerInsets {
+        @_silgen_name("$s7SwiftUI13GeometryProxyVAAE21containerCornerInsetsAA09RectanglefG0Vvg") get { EncoreSwiftUIMissing::RectangleCornerInsets() }
+    }
+}
+
+extension Color {
+    // Color.exposureAdjust(_:) (iOS 26), which is compiled into apps, asks for this: the linear parts times a factor.
+    @_silgen_name("$s7SwiftUI5ColorVAAE12_linearScaleyACSfF")
+    public func encoreLinearScale(_ factor: Float) -> Color {
+        let color = UIColor(self)
+        return Color(uiColor: UIColor { traits in
+            guard let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB),
+                  let c = color.resolvedColor(with: traits).cgColor.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count == 4,
+                  let scaled = CGColor(colorSpace: space, components: [c[0] * CGFloat(factor), c[1] * CGFloat(factor), c[2] * CGFloat(factor), c[3]]) else { return color }
+            return UIColor(cgColor: scaled)
+        })
+    }
+}

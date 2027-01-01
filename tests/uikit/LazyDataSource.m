@@ -1,25 +1,32 @@
 // A layout that asks for the data source while it is being set, and an app that makes the data source the first time it is asked for
-// (shims/mobile/DataSourceInvalidation.m). Link this file before that one: its constructor has to run first. The view here stands for iOS 16's, where setting the data source invalidates the layout at once.
+// (shims/mobile/DataSourceInvalidation.m). Link this file before that one: its constructor has to run first.
+// Both iOS 15 and 16 can invalidate the layout immediately, using different selectors.
 #import <UIKit/UIKit.h>
 #include <objc/message.h>
 
 static int made, reloads, nestedReloads;
 static void (^onSet)(UICollectionView *);
+static SEL reloadSelector;
 
 // Newer systems leave the layout alone here. Put iOS 16's order back, before the fix is installed.
 static void (*set)(id, SEL, id);
 static void setAndInvalidate(UICollectionView *self, SEL s, id source) {
     set(self, s, source);
     if (onSet) onSet(self);
-    ((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("_invalidateLayoutForReload"));
+    ((void (*)(id, SEL))objc_msgSend)(self, reloadSelector);
 }
 static void invalidateAsBefore(UICollectionView *self, SEL s) {
     UICollectionViewLayout *layout = self.collectionViewLayout;
     [layout invalidateLayoutWithContext:[[layout.class invalidationContextClass] new]];
 }
 __attribute__((constructor(101))) static void asOnSixteen(void) {
-    Method m = class_getInstanceMethod(objc_getClass("UICollectionView"), @selector(setDataSource:));
-    method_setImplementation(class_getInstanceMethod(objc_getClass("UICollectionView"), sel_registerName("_invalidateLayoutForReload")), (IMP)invalidateAsBefore);
+    Class view = objc_getClass("UICollectionView");
+    Method m = class_getInstanceMethod(view, @selector(setDataSource:));
+    reloadSelector = sel_registerName("_invalidateLayoutForReload");
+    if (!class_getInstanceMethod(view, reloadSelector)) reloadSelector = sel_registerName("_invalidateLayoutIfNecessaryForReload");
+    Method reload = class_getInstanceMethod(view, reloadSelector);
+    if (!reload) return;
+    method_setImplementation(reload, (IMP)invalidateAsBefore);
     set = (void *)method_setImplementation(m, (IMP)setAndInvalidate);
 }
 
@@ -50,8 +57,8 @@ static BOOL inWindow;
 @end
 
 int main(void) { @autoreleasepool {
-    Method m = class_getInstanceMethod(UICollectionView.class, sel_registerName("_invalidateLayoutForReload"));
-    printf("_invalidateLayoutForReload %s here\n", m ? "is" : "is not");
+    Method m = class_getInstanceMethod(UICollectionView.class, reloadSelector);
+    printf("%s %s here\n", sel_getName(reloadSelector), m ? "is" : "is not");
     Screen *screen = [Screen new]; Layout *layout = [Layout new];
     screen.view = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 300, 300) collectionViewLayout:layout];
     [screen.view registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"c"];
@@ -96,5 +103,28 @@ int main(void) { @autoreleasepool {
     if (shown.view.dataSource != kept || shown.lazySource != kept) return puts("in a window: the view has another data source than the app"), 1;
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     if ([shown.view numberOfItemsInSection:0] != 3) return puts("in a window: the items are missing"), 1;
+    if (reloadSelector == sel_registerName("_invalidateLayoutIfNecessaryForReload")) {
+        // A second, unrelated source must still invalidate synchronously. The
+        // callback from a previous assignment should not survive a replacement.
+        Layout *replacementLayout = [Layout new];
+        UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:replacementLayout];
+        Source *first = [Source new], *second = [Source new];
+        __block int changes = 0;
+        replacementLayout.ask = ^{ changes++; };
+        list.dataSource = first;
+        if (changes) return puts("first layout was synchronous"), 1;
+        list.dataSource = second;
+        if (!changes) return puts("ordinary replacement was deferred"), 1;
+        int immediate = changes;
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        if (changes != immediate) return puts("stale callback after replacement"), 1;
+        list.dataSource = nil;
+        list.dataSource = first;
+        list.dataSource = nil;
+        list.dataSource = first;
+        immediate = changes;
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+        if (changes != immediate + 1) return puts("wrong callback count after rebinding"), 1;
+    }
     puts("Lazy data source passed"); return 0;
 } }

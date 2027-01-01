@@ -38,7 +38,7 @@ def check(architecture):
             if not accepted:
                 assert 'iOS 15' in result.stderr, result.stderr
                 assert (release if release and not status else 'Could not determine') in result.stderr, result.stderr
-    stubs = ('uname() { printf "%s\\n" "$RELEASE"; }\nmkdir() { :; }\nrm() { :; }\n'
+    stubs = ('uname() { printf "%s\\n" "$RELEASE"; }\nmkdir() { :; }\nrm() { echo "rm $*"; }\n'
              'launchctl() { echo "launchctl $*"; }\nkillall() { echo "killall $*"; }\nuicache() { echo "uicache $*"; }\n')
     root = build.JAILBREAKS[architecture][1]
     job = root + '/Library/LaunchDaemons/dev.encore.patch.plist'
@@ -55,6 +55,13 @@ def check(architecture):
         if name == 'postinst':
             assert 'launchctl load ' + root + '/Library/LaunchDaemons/dev.encore.widget-memory.plist' in new, new
             assert 'killall -9 CommCenter' in new, new
+            # EncoreCellular and EncoreUIKit16 are for iOS 16 and stay nowhere else.
+            newest = subprocess.run(['/bin/sh', '-c', stubs + body, name, arg], env={'RELEASE': '23.0.0'},
+                                    capture_output=True, text=True, check=True).stdout
+            assert 'killall -9 CommCenter' not in newest and 'EncoreCellular' not in new and 'EncoreUIKit16' not in new, (new, newest)
+            for said in (old, newest):
+                removed = {word for line in said.splitlines() if line.startswith('rm ') for word in line.split()}
+                assert {root + '/' + build.TWEAKS + name + end for name in ('EncoreCellular', 'EncoreUIKit16') for end in ('.dylib', '.plist')} <= removed, said
     print(deb.name, 'firmware dependency and Darwin release checks passed')
 
 

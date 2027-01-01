@@ -246,6 +246,13 @@ public struct Observations<Element: Sendable, Failure: Error>: AsyncSequence, Se
       }
     }
     
+    // Satisfy the pre-iOS 18 AsyncIteratorProtocol.next() requirement directly so
+    // the compiler does not synthesize a witness calling iOS 18's missing
+    // AsyncIteratorProtocol.next() async throws(Failure) default implementation.
+    public mutating func next() async throws(Failure) -> Element? {
+      try await next(isolation: nil)
+    }
+
     public mutating func next(isolation iterationIsolation: isolated (any Actor)? = #isolation) async throws(Failure) -> Element? {
       // early exit if the sequence is terminal already
       guard let state else { return nil }

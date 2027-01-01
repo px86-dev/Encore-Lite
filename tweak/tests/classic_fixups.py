@@ -37,7 +37,7 @@ def lines(*command):
 
 def fixups(path, classic):
     """{address: (kind, target)} and the exports."""
-    table = {}
+    table, plain = {}, {}
     listing, error = lines('dyld_info', '-fixups', path)
     for line in listing:
         m = re.match(r'\s*(\S+)\s+(\S+)\s+0x([0-9A-Fa-f]+)\s+(\S+)\s+(.*?)\s*$', line)
@@ -46,14 +46,30 @@ def fixups(path, classic):
         address, kind, target = int(m[3], 16), m[4].replace('lazy-bind', 'bind'), m[5]       # iOS 16 binds them all at launch
         if target.startswith('<weak-def-coalesce>/'):
             kind, target = 'coalesce', target.split('/', 1)[1]
+        if kind == 'rebase':
+            plain[address] = (kind, target)
         # Of the classic format dyld_info lists the pointers to shared symbols a second time, with the name of another symbol.
         if address not in table or table[address][0] == 'rebase':
             table[address] = (kind, target)
     if classic:
+        # The import tables themselves: dyld_info also names the pointers to shared symbols, wrongly.
+        imported = {int(m[1], 16) for table_ in ('--bind', '--lazy-bind') for line in lines('llvm-objdump', '--macho', table_, path)[0]
+                    if (m := re.match(r'\S+\s+\S+\s+0x([0-9A-Fa-f]+)\s', line))}
+        own = {line.split()[1] for line in lines('dyld_info', '-exports', path)[0][2:] if len(line.split()) > 1}       # [weak-def] can follow
         for line in lines('llvm-objdump', '--macho', '--weak-bind', path)[0]:
             m = re.match(r'(\S+)\s+(\S+)\s+0x([0-9A-Fa-f]+)\s+pointer\s+(-?\d+)\s+(\S+)$', line)
-            if m:
-                table[int(m[3], 16)] = ('coalesce', m[5] + (' + 0x%X' % int(m[4]) if int(m[4]) else ''))
+            if not m:
+                continue
+            address = int(m[3], 16)
+            # The image's own pointer stays where it does not give the symbol to others: a lookup has to find one (Marriott's protection, issue 87).
+            if m[5] not in own and address in plain and address not in imported:
+                table[address] = plain[address]
+            else:
+                table[address] = ('coalesce', m[5] + (' + 0x%X' % int(m[4]) if int(m[4]) else ''))
+        # A lazy import under a name that no compiler makes is a decoy: it can be missing (fixups.cpp).
+        for address, (kind, target) in table.items():
+            if kind == 'bind' and not target.endswith('/dyld_stub_binder') and not target.split('/', 1)[-1].startswith('_') and not target.endswith('[weak-import]'):
+                table[address] = (kind, target + ' [weak-import]')
     return table, lines('dyld_info', '-exports', path)[0][1:], error
 
 

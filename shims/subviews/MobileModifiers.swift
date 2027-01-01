@@ -23,11 +23,12 @@ import SwiftUI
 }
 
 // Both task modifiers are resilient: clients reach them only through the
-// initializer below and the type's metadata.
+// initializer below and the type's metadata. Their fields are those of the modifiers before them,
+// in the same order: where an app takes one for the other (Availability.c), it still finds them.
 @available(iOS 18.0, *)
 public struct _TaskModifier2: ViewModifier {
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
 
     nonisolated public init(name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {
@@ -40,9 +41,9 @@ public struct _TaskModifier2: ViewModifier {
 
 @available(iOS 18.0, *)
 public struct _TaskValueModifier2<ID: Equatable>: ViewModifier {
-    let id: ID
-    let priority: TaskPriority
     let action: @Sendable () async -> Void
+    let priority: TaskPriority
+    let id: ID
 
     nonisolated public init(id: ID, name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
                 action: sending @escaping @isolated(any) () async -> Void) {

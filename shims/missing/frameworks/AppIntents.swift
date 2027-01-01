@@ -51,6 +51,19 @@ extension IntentParameter where Value.ValueType == Date {
     }
 }
 
+extension IntentParameter where Value.ValueType == String {
+    @_silgen_name("$s10AppIntents15IntentParameterCAASS9ValueTypeRtzrlE5title11description7default12inputOptions07requestE6Dialog0J18ConnectionBehaviorACyxG10Foundation23LocalizedStringResourceV_AOSg09UnwrappedF0QzSgYtSSAAE0c5InputK0VSgAA0cM0VSgAA0unO0OYttcfC")
+    private convenience init(ios16Title: LocalizedStringResource, description: LocalizedStringResource?, default: Value.UnwrappedType?,
+                             inputOptions: String.IntentInputOptions?, requestValueDialog: IntentDialog?, inputConnectionBehavior: InputConnectionBehavior)
+
+    @_silgen_name("$s10AppIntents15IntentParameterCAASS9ValueTypeRtzrlE11description7default12inputOptions07requestE6Dialog0I18ConnectionBehaviorACyxG10Foundation23LocalizedStringResourceVSg_09UnwrappedF0QzSgYtSSAAE0c5InputJ0VSgAA0cL0VSgAA0tmN0OYttcfC")
+    public convenience init(encoreDescription description: LocalizedStringResource?, default value: Value.UnwrappedType?,
+                            inputOptions: String.IntentInputOptions?, requestValueDialog: IntentDialog?, inputConnectionBehavior: InputConnectionBehavior) {
+        self.init(ios16Title: "", description: description, default: value, inputOptions: inputOptions,
+                  requestValueDialog: requestValueDialog, inputConnectionBehavior: inputConnectionBehavior)
+    }
+}
+
 extension IntentParameter where Value.ValueType == AttributedString {
     @_silgen_name("$s10AppIntents15IntentParameterCAA10Foundation16AttributedStringV9ValueTypeRtzrlE5title11description7default07requestH6Dialog23inputConnectionBehaviorACyxGAD09LocalizedG8ResourceV_APSg09UnwrappedI0QzSgYtAA0cN0VSgAA05InputpQ0OYttcfC")
     private convenience init(ios16Title: LocalizedStringResource, description: LocalizedStringResource?,

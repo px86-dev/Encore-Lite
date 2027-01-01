@@ -411,11 +411,27 @@ static bool isAsync(const char *name) {
     return false;
 }
 
+// The empty tuple again, for a type that is an enum: a program asks such a type which case a value has, and the empty tuple's functions end before that one
+// (Clear's widget and NWPath.LinkQuality). No case has this number, see shims/older15/runtime/UnknownCase.s.
+static uint32_t noCase(const void *value, const void *type) { (void)value; (void)type; return 0xfe; }
+static void noPayload(void *value, const void *type) { (void)value; (void)type; }
+static void noTag(void *value, uint32_t tag, const void *type) { (void)value; (void)tag; (void)type; }
+static struct { const void *witnesses; uintptr_t kind, elements, labels; } gEnumMetadata;
+__attribute__((constructor)) static void makeEnumMetadata(void) {
+    static const void *witnesses[14];                                   // 8 functions, size, stride, flags; then the enum's three
+    memcpy(witnesses, *(const void *const *)encoreEmptyTupleMetadata, 11 * sizeof(void *));
+    witnesses[10] = (const void *)((uintptr_t)witnesses[10] | 0x200000);            // it has them
+    witnesses[11] = (const void *)noCase; witnesses[12] = (const void *)noPayload; witnesses[13] = (const void *)noTag;
+    memcpy(&gEnumMetadata, encoreEmptyTupleMetadata, sizeof gEnumMetadata);
+    gEnumMetadata.witnesses = witnesses;
+}
+
 // Returns the empty immortal singleton for missing Swift getters/functions whose direct return type
 // is non-optional Swift.Set, Swift.Array, or Swift.Dictionary, or 0 otherwise.
 static uintptr_t fallbackResult(const char *name) {
     size_t n = strlen(name);
     if (n <= 4 || strncmp(name, "_$s", 3)) return 0;
+    if (endsWith(name, n, "OMa")) return (uintptr_t)&gEnumMetadata.kind;
     if (endsWith(name, n, "Ma")) return (uintptr_t)(encoreEmptyTupleMetadata + sizeof(void *));
     if (isAsync(name)) return 0;
 

@@ -27,6 +27,12 @@ import UIKit
     @objc public var isImmediatePresentationExpected: Bool { false }
     @objc public var isLowLatencyEventDispatchConfirmed: Bool { false }
     @objc public var isPerformingLowLatencyPhases: Bool { false }
+    @objc(currentUpdateInfoForView:) public static func current(for view: UIView) -> EncoreUpdateInfo? {
+        view.window != nil ? EncoreUpdateInfo() : nil
+    }
+    @objc(currentUpdateInfoForWindowScene:) public static func current(for scene: UIWindowScene) -> EncoreUpdateInfo? {
+        EncoreUpdateInfo()
+    }
 }
 
 private final class FrameTarget: NSObject {

@@ -5,6 +5,10 @@ import Foundation
 private var reader: UInt64 = 0
 private var refresh: (UInt64) -> Void = { _ in }
 @_silgen_name("encoreViewReader") func testReader() -> UInt64 { reader }
+@_silgen_name("encoreReaderIsBody") func testReaderIsBody(_ id: UInt64) -> Bool { false }
+@_silgen_name("encoreReaderIsRepresentable") func testReaderIsRepresentable(_ id: UInt64) -> Bool { false }
+@_silgen_name("encoreReaderIsContainer") func testReaderIsContainer(_ id: UInt64) -> Bool { false }
+@_silgen_name("encoreReaderIsShown") func testReaderIsShown(_ id: UInt64) -> Bool { true }
 @_silgen_name("encoreWindowChange") func testWindowChange() {}
 @_silgen_name("encoreRefreshReader") func testRefresh(_ id: UInt64) {
     reader = id

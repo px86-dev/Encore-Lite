@@ -34,3 +34,8 @@ ClassMetadataBounds swift::getResilientMetadataBounds(const ClassDescriptor *des
     return bounds;
   __builtin_trap();
 }
+
+// Where ElleKit is not loaded into apps (RootHide, unless it is turned on for each) nothing leads the runtime's own functions here. The calls
+// that make a type with packs come from the app and from this library: forced.txt sends both to these two, under the names they have.
+__asm__(".globl _swift_getGenericMetadata\n.set _swift_getGenericMetadata, _$encoreGenericMetadata\n"
+        ".globl _swift_getWitnessTable\n.set _swift_getWitnessTable, _$encoreWitnessTable\n");

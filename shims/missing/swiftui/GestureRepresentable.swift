@@ -146,6 +146,7 @@ private final class GestureOwner: NSObject, UIGestureRecognizerDelegate {
         }
         guard let recognizer else { return }
         source.update(recognizer, coordinator, place)
+        if isScrollViews { return }
         if recognizer.delegate !== self {
             delegate = recognizer.delegate
             recognizer.delegate = self
@@ -153,8 +154,11 @@ private final class GestureOwner: NSObject, UIGestureRecognizerDelegate {
         attach()
     }
 
+    // A scroll view's own recognizer stays with it, and UIKit throws when it gets another delegate: Claude gives its list's (issue 227).
+    private var isScrollViews: Bool { recognizer.map { NSStringFromClass(type(of: $0)).hasPrefix("UIScrollView") } ?? false }
+
     func attach() {
-        guard let recognizer else { return }
+        guard let recognizer, !isScrollViews else { return }
         var host = place.view?.window == nil ? nil : place.view?.superview
         while let view = host, NSStringFromClass(type(of: view)).range(of: "HostingView") == nil { host = view.superview }
         guard recognizer.view !== host else { return }
@@ -163,7 +167,8 @@ private final class GestureOwner: NSObject, UIGestureRecognizerDelegate {
     }
 
     func detach() {
-        if let recognizer { recognizer.view?.removeGestureRecognizer(recognizer) }
+        if let recognizer, !isScrollViews { recognizer.view?.removeGestureRecognizer(recognizer) }
+        recognizer?.removeTarget(self, action: #selector(act(_:)))
         recognizer = nil
         source = nil
     }

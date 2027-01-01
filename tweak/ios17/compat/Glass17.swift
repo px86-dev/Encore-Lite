@@ -151,11 +151,29 @@ public struct DefaultToolbarItem: ToolbarContent {
     public var body: some ToolbarContent { ToolbarItemGroup(placement: placement) {} }
 }
 
+public struct ToolbarItemAxisBehavior: Hashable, Sendable {
+    let number: UInt8
+    public static var automatic: ToolbarItemAxisBehavior { ToolbarItemAxisBehavior(number: 0) }
+    public static var horizontalOnly: ToolbarItemAxisBehavior { ToolbarItemAxisBehavior(number: 1) }
+    public static var verticalPreferred: ToolbarItemAxisBehavior { ToolbarItemAxisBehavior(number: 2) }
+}
+
+public struct ToolbarItemVisibilityPriority: Hashable, Sendable {
+    let number: UInt8
+    public static var `default`: ToolbarItemVisibilityPriority { ToolbarItemVisibilityPriority(number: 0) }
+    public static var high: ToolbarItemVisibilityPriority { ToolbarItemVisibilityPriority(number: 1) }
+    public static var low: ToolbarItemVisibilityPriority { ToolbarItemVisibilityPriority(number: 2) }
+}
+
 extension ToolbarContent {
     nonisolated public func sharedBackgroundVisibility(_ visibility: Visibility) -> some ToolbarContent { self }
+    nonisolated public func axisBehavior(_ behavior: ToolbarItemAxisBehavior) -> some ToolbarContent { self }
+    nonisolated public func visibilityPriority(_ priority: ToolbarItemVisibilityPriority) -> some ToolbarContent { self }
 }
 extension CustomizableToolbarContent {
     nonisolated public func sharedBackgroundVisibility(_ visibility: Visibility) -> some CustomizableToolbarContent { self }
+    nonisolated public func axisBehavior(_ behavior: ToolbarItemAxisBehavior) -> some CustomizableToolbarContent { self }
+    nonisolated public func visibilityPriority(_ priority: ToolbarItemVisibilityPriority) -> some CustomizableToolbarContent { self }
 }
 
 public struct SearchToolbarBehavior: Hashable, Sendable {
@@ -200,6 +218,7 @@ public struct TabBarMinimizeBehavior: Hashable, Sendable {
 public enum TabViewBottomAccessoryPlacement: Hashable, Sendable { case inline, expanded }
 extension EnvironmentValues {
     public var tabViewBottomAccessoryPlacement: TabViewBottomAccessoryPlacement? { .expanded }
+    public var toolbarVerticalEdge: HorizontalEdge? { nil }
 }
 extension View {
     nonisolated public func tabBarMinimizeBehavior(_ behavior: TabBarMinimizeBehavior) -> some View { self }

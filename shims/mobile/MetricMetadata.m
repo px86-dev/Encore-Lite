@@ -24,6 +24,9 @@ static id unavailableDetail(id self, SEL cmd) {
     return nil;
 }
 
+// shims/mobile/MissingClasses.m
+extern Class encorePlaceholderClass(const char *className);
+
 __attribute__((constructor))
 static void installMetricMetadata(void) {
     Class cls = objc_getClass("MXMetaData");
@@ -36,6 +39,11 @@ static void installMetricMetadata(void) {
     Class crash = objc_getClass("MXCrashDiagnostic");
     if (diagnostic) class_addMethod(diagnostic, sel_registerName("signpostData"), (IMP)unavailableDetail, "@@:");
     if (crash) class_addMethod(crash, sel_registerName("exceptionReason"), (IMP)unavailableDetail, "@@:");
+    // Swift finds these types by name only, e.g. for String(describing: crash.exceptionReason): the app imports no class symbol,
+    // so MissingClasses.m does not see them, and without a class the metadata of the optional or array is NULL.
+    encorePlaceholderClass("MXAppLaunchDiagnostic");                        // iOS 16
+    encorePlaceholderClass("MXCrashDiagnosticObjectiveCExceptionReason");   // iOS 17
+    encorePlaceholderClass("MXSignpostRecord");                             // iOS 17
     if (!cls) return;
     // class_addMethod leaves the original method in place if already implemented.
     class_addMethod(cls, sel_registerName("lowPowerModeEnabled"), (IMP)lowPowerMode, "B@:");

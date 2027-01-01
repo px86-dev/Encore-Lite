@@ -60,3 +60,8 @@ extension UnsafeCurrentTask {
 extension UnownedSerialExecutor {
     @_silgen_name("$sSce15complexEqualityScexh_tcScfRzlufC") public static func encoreComplex<E: SerialExecutor>(_ executor: __shared E) -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: executor) }
 }
+
+// The executor by itself, as a function that apps for iOS 18 find in the library (LINE, Yubo).
+extension SerialExecutor {
+    @_silgen_name("$sScfsE23asUnownedSerialExecutorSceyF") public func encoreUnowned() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
+}

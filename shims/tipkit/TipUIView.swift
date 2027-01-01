@@ -115,6 +115,7 @@ import UIKit
         get { super.popoverPresentationController?.sourceItem }
         set { super.popoverPresentationController?.sourceItem = newValue }
     }
+    public override var popoverPresentationController: UIPopoverPresentationController? { super.popoverPresentationController }
     var closed: (() -> Void)?
     public func presentationControllerDidDismiss(_ controller: UIPresentationController) { closed?() }
     public convenience init(_ tip: any Tip, sourceItem: any UIPopoverPresentationControllerSourceItem, actionHandler: @escaping (Tips.Action) -> Void = { _ in }) {

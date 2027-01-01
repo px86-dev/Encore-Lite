@@ -15,6 +15,7 @@ extension AppStore {
         }
     }
 }
+extension VerificationResult.VerificationError { public var errorDescription: String? { "The App Store's signature could not be verified (\(self))." } }       // iOS 15.4
 extension Transaction { public var environment: AppStore.EncoreStoreKit15::Environment { .init(json: jsonRepresentation) } }
 extension Product.SubscriptionInfo.RenewalInfo {
     public var environment: AppStore.EncoreStoreKit15::Environment { .init(json: jsonRepresentation) }

@@ -49,6 +49,24 @@ static BOOL isStandIn(id type) {
 }
 static id carrierOf(id type) { return objc_getAssociatedObject(type, &kCarrierKey); }
 
+// +[HKUnit unitFromString:] throws at a unit it does not know. iOS 15 does not know the watt, which is a joule in a second there; Muse asks
+// for its units one by one in the first second (issue 220). A unit that is not to be had in other words becomes a plain number.
+static id (*gUnitFrom)(id, SEL, id);
+static id unitFrom(id units, NSString *text) {
+    const SEL from = @selector(unitFromString:);
+    @try { return gUnitFrom(units, from, text); }
+    @catch (NSException *unknown) { if (![text isKindOfClass:NSString.class]) @throw; }
+    // "W/kg" is "J/s*kg": what follows the first stroke is all below it.
+    NSString *joules = [text stringByReplacingOccurrencesOfString:@"(?<![A-Za-z])([TGMkdcmnpfu]?)W/" withString:@"$1J/s*" options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+    joules = [joules stringByReplacingOccurrencesOfString:@"(?<![A-Za-z])([TGMkdcmnpfu]?)W(?![A-Za-z])" withString:@"$1J/s" options:NSRegularExpressionSearch range:NSMakeRange(0, joules.length)];
+    if (![joules isEqualToString:text]) {
+        @try { return gUnitFrom(units, from, joules); } @catch (NSException *unknown) {}
+    }
+    return ((id (*)(id, SEL))objc_msgSend)(units, sel_registerName("countUnit"));
+}
+static id unitNamed(const char *name) { return ((id (*)(id, SEL, id))objc_msgSend)(objc_getClass("HKUnit"), @selector(unitFromString:), @(name)); }
+static id wattUnit(id self, SEL _cmd) { return unitNamed("W"); }
+
 static id standIn(NSString *identifier, BOOL category) {
     if (![identifier isKindOfClass:NSString.class]) return nil;
     static NSMutableDictionary *made; static dispatch_once_t once;
@@ -72,7 +90,7 @@ static id standIn(NSString *identifier, BOOL category) {
             objc_setAssociatedObject(type, &kNameKey, [identifier copy], OBJC_ASSOCIATION_RETAIN);
             objc_setAssociatedObject(type, &kCarrierKey, carrier, OBJC_ASSOCIATION_RETAIN);
             if (list[i].unit) {
-                id unit = ((id (*)(id, SEL, id))objc_msgSend)(objc_getClass("HKUnit"), @selector(unitFromString:), @(list[i].unit));
+                id unit = unitNamed(list[i].unit);
                 objc_setAssociatedObject(type, &kUnitKey, unit, OBJC_ASSOCIATION_RETAIN);
             }
             made[identifier] = type;
@@ -168,12 +186,27 @@ static NSArray *savable(NSArray *objects) {
     return [objects filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary *bindings) { return !objc_getAssociatedObject(object, &kStandInKey); }]];
 }
 
+// Which types may be shared or read is a list that grew as well: iOS 17.0 throws at a type that Grok Bot wants to share (issue 262). Only then each type
+// is asked for by itself, with the question that shows nothing to the user, and the app gets access to the others.
+static void (*gStatus)(id, SEL, id, id, id);
+static NSSet *permitted(id store, NSSet *types, BOOL share) {
+    if (![types isKindOfClass:NSSet.class]) return types;
+    return [types objectsPassingTest:^BOOL(id type, BOOL *stop) {
+        NSSet *one = [NSSet setWithObject:type];
+        @try { gStatus(store, @selector(getRequestStatusForAuthorizationToShareTypes:readTypes:completion:), share ? one : nil, share ? nil : one, ^(NSInteger status, NSError *error) {}); return YES; }
+        @catch (NSException *refused) { return NO; }
+    }];
+}
+
 static void hookStore(Class store) {
     {
         SEL s = @selector(requestAuthorizationToShareTypes:readTypes:completion:);
         __block void (*old)(id, SEL, id, id, id) = (void (*)(id, SEL, id, id, id))swap(store, s, ^(id self, NSSet *share, NSSet *read, void (^completion)(BOOL, NSError *)) {
             NSSet *sharing = without(share), *reading = without(read);
-            if (!sharing.count && !reading.count) answer(completion);        // HealthKit ends an app that asks for nothing
+            if (!sharing.count && !reading.count) { answer(completion); return; }        // HealthKit ends an app that asks for nothing
+            @try { old(self, s, sharing, reading, completion); return; } @catch (NSException *refused) { if (!gStatus) @throw; }
+            sharing = permitted(self, sharing, YES); reading = permitted(self, reading, NO);
+            if (!sharing.count && !reading.count) answer(completion);
             else old(self, s, sharing, reading, completion);
         });
     }
@@ -181,9 +214,14 @@ static void hookStore(Class store) {
         SEL s = @selector(getRequestStatusForAuthorizationToShareTypes:readTypes:completion:);
         __block void (*old)(id, SEL, id, id, id) = (void (*)(id, SEL, id, id, id))swap(store, s, ^(id self, NSSet *share, NSSet *read, void (^completion)(NSInteger, NSError *)) {
             NSSet *sharing = without(share), *reading = without(read);
-            if (sharing.count || reading.count) { old(self, s, sharing, reading, completion); return; }
+            if (sharing.count || reading.count) {
+                @try { old(self, s, sharing, reading, completion); return; } @catch (NSException *refused) {}
+                sharing = permitted(self, sharing, YES); reading = permitted(self, reading, NO);
+                if (sharing.count || reading.count) { old(self, s, sharing, reading, completion); return; }
+            }
             if (completion) dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ completion(2 /* unnecessary */, nil); });
         });
+        gStatus = old;
     }
     {
         SEL s = @selector(authorizationStatusForType:);
@@ -268,6 +306,8 @@ static void installHealthTypes(void) {
     gCategoryFor = (id (*)(id, SEL, id))class_getMethodImplementation(meta, @selector(categoryTypeForIdentifier:));
     // A system that knows them needs nothing from here.
     if (gQuantityFor(objects, @selector(quantityTypeForIdentifier:), @"HKQuantityTypeIdentifierWorkoutEffortScore")) return;
+    gUnitFrom = (id (*)(id, SEL, id))swap(object_getClass(objc_getClass("HKUnit")), @selector(unitFromString:), ^id(id self, NSString *text) { return unitFrom(self, text); });
+    class_addMethod(object_getClass(objc_getClass("HKUnit")), sel_registerName("wattUnit"), (IMP)wattUnit, "@@:");       // iOS 16 has it
     gQuantity = subclass("HKQuantityType", "EncoreNewQuantityType");
     gCategory = subclass("HKCategoryType", "EncoreNewCategoryType");
     if (!gQuantity || !gCategory) return;

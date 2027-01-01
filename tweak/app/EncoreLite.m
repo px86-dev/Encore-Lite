@@ -907,6 +907,17 @@ static NSComparisonResult compareVersions(NSString *one, NSString *two) {
     return NSOrderedSame;
 }
 
+// Whether what is installed is the release the App Store offers. Chrome calls itself 160.8195.43 and has the full number, 160.0.8195.43, as its build:
+// that one counts where it is the App Store's and the short one leaves out nothing but the 0 in it (issue 166).
+static BOOL isRelease(NSDictionary *now, NSString *offered) {
+    NSString *version = text(now[@"version"]);
+    if (compareVersions(version, offered) == NSOrderedSame) return YES;
+    NSMutableArray<NSString *> *full = [[text(now[@"build"]) componentsSeparatedByString:@"."] mutableCopy];
+    if (full.count < 3 || ![full[1] isEqual:@"0"] || ![text(now[@"build"]) isEqual:offered]) return NO;
+    [full removeObjectAtIndex:1];
+    return [[full componentsJoinedByString:@"."] isEqual:version];
+}
+
 // The apps that were here already, as encore-patch keeps them (hereAlready in patcher/main.mm). 2: picked in the list of updates.
 static NSDictionary *hereAlready(void) { return [NSDictionary dictionaryWithContentsOfFile:stateFile(@"here.plist")]; }
 static BOOL picked(NSDictionary *here, NSString *identifier) { return [here[identifier] intValue] == 2; }
@@ -931,14 +942,15 @@ static BOOL runsHere(NSDictionary *note) {
 - (NSArray<NSDictionary *> *)apps {
     NSDictionary *notes = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"versions.plist")]; NSArray *patched = ELPatchedApps(); NSDictionary *here = hereAlready();
     return [_apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app, NSDictionary *bindings) {
-        NSString *now = text(notes[app[@"id"]][@"now"][@"version"]);
-        return [patched containsObject:app[@"id"]] && !picked(here, app[@"id"]) && (!now.length || compareVersions(now, app[@"version"]) != NSOrderedSame);
+        NSDictionary *now = notes[app[@"id"]][@"now"];
+        return [patched containsObject:app[@"id"]] && !picked(here, app[@"id"]) && (!text(now[@"version"]).length || !isRelease(now, app[@"version"]));
     }]];
 }
 - (NSArray<NSDictionary *> *)others {
     NSDictionary *notes = [NSDictionary dictionaryWithContentsOfFile:stateFile(@"versions.plist")], *here = hereAlready(); NSArray *patched = ELPatchedApps();
     return [_apps filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app, NSDictionary *bindings) {
-        return (picked(here, app[@"id"]) || ![patched containsObject:app[@"id"]]) && runsHere(notes[app[@"id"]]) && compareVersions(text(notes[app[@"id"]][@"now"][@"version"]), app[@"version"]) == NSOrderedAscending;
+        return (picked(here, app[@"id"]) || ![patched containsObject:app[@"id"]]) && runsHere(notes[app[@"id"]]) && !isRelease(notes[app[@"id"]][@"now"], app[@"version"])
+            && compareVersions(text(notes[app[@"id"]][@"now"][@"version"]), app[@"version"]) == NSOrderedAscending;
     }]];
 }
 + (instancetype)shared { static NewerVersions *one; static dispatch_once_t once; dispatch_once(&once, ^{ one = [self new]; }); return one; }

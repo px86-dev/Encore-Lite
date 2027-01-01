@@ -36,7 +36,8 @@ CLIENTS = {'control-widget': 'widgets/ControlWidget.swift',
            'async-errors': 'mobile/AsyncErrors.swift', 'sort-paths': 'mobile/SortPaths.swift',
            'set-attributes': 'mobile/SetAttributes.swift',
            'url-parts': 'mobile/URLParts.swift', 'system-url-parts': 'mobile/URLParts.swift',
-           'margins': 'mobile/ContentMargins.swift',
+           'margins': 'mobile/ContentMargins.swift', 'list-spacing': 'mobile/ListSpacing.swift',
+           'animated-body': 'mobile/AnimatedBody.swift',
            'plots': 'mobile/Plots.swift', 'sync-engine': 'mobile/SyncEngine.swift', 'shortcuts': 'intents/Shortcuts.swift'}
 
 
@@ -51,7 +52,7 @@ def build(work, name, sdk, symbols, link):
     if name == 'older-section':
         cc[cc.index('arm64-apple-ios18.0-macabi')] = 'arm64-apple-ios16.3-macabi'
     if name in ('control-widget', 'hosting-layout', 'update-link', 'controls', 'weak-controls', 'intent-widget', 'lazy-lifetime', 'anchors', 'observed', 'visibility', 'scroll', 'animation', 'scene', 'traits', 'section',
-                'encore-section', 'older-section', 'weak-configuration', 'plots', 'margins'):
+                'encore-section', 'older-section', 'weak-configuration', 'plots', 'margins', 'list-spacing', 'animated-body'):
         support = sdk / 'System/iOSSupport'
         cc += ['-F', support / 'System/Library/Frameworks', '-I', support / 'usr/include']
     if name == 'weak-configuration':
@@ -129,6 +130,12 @@ def build(work, name, sdk, symbols, link):
         selected |= imports & set((ROOT / 'shims/mobile/forced.txt').read_text().split())
         if len([s for s in selected if '10Foundation3URLV' in s and '14percentEncoded' in s]) != 6:
             raise ValueError('Expected the six parts of a URL')
+    if name == 'list-spacing':
+        # iOS 16 has part of these; forced.txt gives apps all of ours.
+        selected |= imports & set((ROOT / 'shims/mobile/forced.txt').read_text().split())
+        spacing = {s for s in imports if 'istSectionSpacing' in s}
+        if not any('18ListSectionSpacingVM' in s for s in spacing) or not spacing <= selected:
+            raise ValueError(f'Expected the whole of ListSectionSpacing: {spacing - selected}')
     if name == 'set-attributes':        # the patcher renames the apps' import to this (kRenamed in rewrite.cpp)
         selected.add('_$encoreSetAttributes')
         if not selected <= imports:

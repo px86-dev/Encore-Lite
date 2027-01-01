@@ -6,3 +6,6 @@ public struct _CircleLayout: _VariadicView_UnaryViewRoot {
     public var radius: CGFloat { fatalError() }
     public typealias Body = Never
 }
+
+/// iOS 15 has the type, but not as a shape style; newer SDKs say it is one, and the compiler then leaves out a conformance written for theirs without an error.
+@frozen public struct Gradient { public var stops: [SwiftUI.Gradient.Stop] }

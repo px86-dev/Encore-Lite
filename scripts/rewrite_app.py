@@ -390,7 +390,56 @@ RENAMED_IMPORTS = {
 PERCEPTION = {'Perception', 'PerceptionCore'}
 
 
+PLATFORM_ASKS, PLATFORM_ANSWERS = '___isPlatformVersionAtLeast', '_encore_platform_at_least'
 SECTION_CREATE = '_$s7SwiftUI7SectionV6create10isExpanded7content6header6footerACyxq_q0_GAA7BindingVySbGSg_q_xq0_tFZ'
+
+
+NEWER_TYPES = {'_$s7SwiftUI24_TagTraitWritingModifierVMa', '_$s7SwiftUI14_TaskModifier2VMa', '_$s7SwiftUI19_TaskValueModifier2VMa'}
+
+
+def settle_newer_types(data, entries):
+    """The choice between SwiftUI's types of iOS 26 for tag(_:) and task(name:) and those before, in a program with a version check of its own
+    (settleNewerTypes in rewrite.cpp): "yes" takes the place of the call where the program needs that version anyway. Returns how many."""
+    import numpy as np
+    found, minimum, off = {}, 0, 32
+    for _ in range(struct.unpack_from('<I', data, 16)[0]):
+        cmd, cmdsize = struct.unpack_from('<II', data, off)
+        if cmd == 0x19:  # LC_SEGMENT_64
+            for so in range(off + 72, off + 72 + 80 * struct.unpack_from('<I', data, off + 64)[0], 80):
+                sect, seg = (bytes(data[a:a + 16]).rstrip(b'\0') for a in (so, so + 16))
+                if sect in (b'__got', b'__stubs') or (sect, seg) == (b'__text', b'__TEXT'):
+                    found[sect] = struct.unpack_from('<QQI', data, so + 32)
+        elif cmd == 0x32:  # LC_BUILD_VERSION
+            minimum, = struct.unpack_from('<I', data, off + 12)
+        off += cmdsize
+    if len(found) != 3 or minimum >> 16 < 26 or not any(e['name'] in NEWER_TYPES for e in entries):
+        return 0
+    (got, got_size, got_at), (stubs, stubs_size, stubs_at), (text, text_size, text_at) = (found[n] for n in (b'__got', b'__stubs', b'__text'))
+    signed = lambda value, bits: value - (1 << bits) if value >> (bits - 1) else value
+    newer = set()
+    for i in range(stubs_size // 12):               # adrp x16, page; ldr x16, [x16, #off]; br x16
+        a, l = struct.unpack_from('<II', data, stubs_at + 12 * i)
+        if a & 0x9f00001f != 0x90000010 or l & 0xffc003ff != 0xf9400210:
+            continue
+        slot = ((stubs + 12 * i) & ~0xfff) + (signed((a >> 5 & 0x7ffff) << 2 | a >> 29 & 3, 21) << 12) + (l >> 10 & 0xfff) * 8 - got
+        if not 0 <= slot <= got_size - 8:
+            continue
+        raw, = struct.unpack_from('<Q', data, got_at + slot)
+        if raw >> 63 and raw & 0xffffff < len(entries) and entries[raw & 0xffffff]['name'] in NEWER_TYPES:
+            newer.add(stubs + 12 * i)
+    words = np.frombuffer(bytes(data[text_at:text_at + text_size // 4 * 4]), dtype='<u4')
+    target = lambda i: text + 4 * (i + signed(int(words[i]) & 0x3ffffff, 26))
+    settled = 0
+    for i in np.nonzero((words[:-1] & 0xfc000000 == 0x94000000) & (words[1:] & 0xff00001f == 0x34000000))[0]:       # bl; cbz w0
+        i = int(i)
+        moves = {int(m) & 3: int(m) >> 5 & 0xffff for m in words[max(i - 4, 0):i] if m & 0xffe0001c == 0x52800000}
+        if len(moves) != 4 or moves[0] != 2 or moves[1] < 26 or moves[1] << 16 | moves[2] << 8 | moves[3] > minimum or 0 <= target(i) - stubs < stubs_size:
+            continue
+        reach = min(signed(int(words[i + 1]) >> 5 & 0x7ffff, 19), 64)
+        if any(words[k] & 0xfc000000 == 0x94000000 and target(k) in newer for k in range(i + 2, min(i + 1 + reach, len(words)))):
+            struct.pack_into('<I', data, text_at + 4 * i, 0x52800020)       # mov w0, #1
+            settled += 1
+    return settled
 
 
 def contains_introspect(data):
@@ -516,7 +565,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         absent_in_tbd = (lib_path.startswith(('/System/', '/usr/lib/'))
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
-        missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or
+        missing_here = ((leaf, name) in catalog or (leaf in UNMAPPED_LIBS and not ios16_exports(lib_path)) or
                         reported_missing(lib_path, leaf, name) or in_overlay or absent_in_tbd
                         or absent_framework(lib_path))
         if not missing_here or not in_overlay:
@@ -541,14 +590,20 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         # iOS 18 split SwiftUI in two. Xcode links the half through the whole, other tools name it directly.
         if macho.lib_leaf(path) == 'SwiftUICore' and name in ios16_exports(SWIFTUI):
             return SWIFTUI
-        return ios16_overlay_provider(name)
+        # iOS 26 moved UIKit-bridged SwiftUI protocols (such as UITraitBridgedEnvironmentKey) from SwiftUI to UIKit.
+        if macho.lib_leaf(path) == 'UIKit' and name in ios16_exports(SWIFTUI):
+            return SWIFTUI
+        # What moved to another library that the program loads too (NSPort and NSMachPort, before iOS 16).
+        return ios16_overlay_provider(name) or next(
+            (lib for lib in ord_libs if not name.startswith('_$s') and lib not in (path, compat_path)
+             and lib.startswith(('/System/', '/usr/lib/')) and name in ios16_exports(lib)), None)
 
     needs_swiftui = False
     for ent in entries:
         prov = moved_provider(ent)
         if prov == SWIFTUI:
             needs_swiftui = True
-        elif prov and overlay_leaf_for_library(prov) not in reexport_overlays:
+        elif prov and overlay_leaf_for_library(prov) and overlay_leaf_for_library(prov) not in reexport_overlays:
             direct_overlays.add(overlay_leaf_for_library(prov))
 
     desired_libs = [compat_path]
@@ -583,15 +638,18 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         struct.pack_into('<II', data, 16, ncmds + len(added_paths),
                          sizeofcmds + len(lc_block))
 
-    own_name, off = None, 32                                 # this library's own name
+    own_name, off, built_for = None, 32, 0                   # this library's own name
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from('<II', original, off)
         if cmd == 0xD:
             start = off + struct.unpack_from('<I', original, off + 8)[0]
             own_name = macho.lib_leaf(original[start:original.index(b'\0', start)].decode('utf-8', 'replace'))
+        elif cmd == 0x32:                                    # LC_BUILD_VERSION
+            built_for = struct.unpack_from('<I', original, off + 12)[0] >> 16
         off += cmdsize
     # SwiftUI's own code for a Section, compiled into this program, asks for the version too (Availability.c).
-    makes_sections = any(e['name'] == SECTION_CREATE for e in entries)
+    # In one for iOS 26 also its code for tag(_:) and task(name:).
+    asks_itself = any(e['name'] == SECTION_CREATE or built_for >= 26 and e['name'] in NEWER_TYPES for e in entries)
     # Imports the compat library wraps under a shorter name of its own: rename in place, then bind it there.
     for ent in entries:
         replacement = RENAMED_IMPORTS.get(ent['name']) if ent['fmt'] != 4 else None
@@ -599,7 +657,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         # newer SwiftUI that does not exist, while a widget's fallback loses the margins and background iOS 17 gave it.
         if ent['name'] == '__availability_version_check' and compat_path.endswith('/EncoreApps16.dylib') and not widget:
             replacement = '_encore_observation_check' if own_name in PERCEPTION else \
-                '_encore_perception_check' if makes_sections or contains_perception(original) or contains_introspect(original) else None
+                '_encore_perception_check' if asks_itself or contains_perception(original) or contains_introspect(original) else None
         if replacement and replacement in exports:
             start = ent['name_offset']
             data[start:start + len(ent['name'])] = replacement.encode().ljust(len(ent['name']), b'\0')
@@ -607,6 +665,20 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
             forced = forced | {replacement}
 
     hits = collections.Counter()
+    # clang's function that asks for the version, where the program leaves it to iOS: swift-perception made the wrong registrar (Chick-fil-A).
+    if PLATFORM_ANSWERS in exports and (asks_itself or contains_perception(original) or contains_introspect(original)):
+        for ent in macho.parse_imports(data)['entries']:
+            if ent['name'] == PLATFORM_ASKS:
+                start = ent['name_offset']
+                data[start:start + len(PLATFORM_ASKS)] = PLATFORM_ANSWERS.encode().ljust(len(PLATFORM_ASKS), b'\0')
+                macho.set_import_ordinal(data, ent, compat_ord)
+                hits['platform'] += 1
+
+    if '_$s7SwiftUI24_TagTraitWritingModifierVMa' in exports:
+        settled = settle_newer_types(data, entries)
+        if settled:
+            hits['newer types'] += settled
+
     weak_missing = collections.Counter()
     weak_desc = []
     rehomed = []
@@ -670,7 +742,7 @@ def rewrite_macho(src, dst, catalog, missing, exports, forced, compat_path,
         absent_in_tbd = (lib_path.startswith(('/System/', '/usr/lib/'))
                          and bool(ios16_exports(lib_path)) and name not in ios16_exports(lib_path)
                          and name not in SPLIT_OVERLAY_SYMBOLS)
-        missing_here = ((leaf, name) in catalog or leaf in UNMAPPED_LIBS or
+        missing_here = ((leaf, name) in catalog or (leaf in UNMAPPED_LIBS and not ios16_exports(lib_path)) or
                         reported_missing(lib_path, leaf, name) or in_overlay or absent_in_tbd
                         or absent_framework(lib_path))
         if not missing_here:

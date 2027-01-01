@@ -9,5 +9,6 @@
 | `shims/modern/swift/Foundation/`, `shims/synchronization/` | API and parts of [swift-foundation](https://github.com/swiftlang/swift-foundation) and Swift, modified | same |
 | `tweak/ios17/compat/Enumerated26.swift`, `tweak/ios17/compat/Observations26.swift` | `EnumeratedSequence` and `Observations` of the Swift standard library, modified | same |
 | Opus, linked into the libraries when built | [Opus](https://opus-codec.org) | BSD, `docs/licenses/opus.txt` |
+| libavif and dav1d, linked into the iOS 15 library when built | [libavif](https://github.com/AOMediaCodec/libavif), [dav1d](https://code.videolan.org/videolan/dav1d) | BSD, `docs/licenses/libavif.txt` and `docs/licenses/dav1d.txt` |
 
 `scripts/modern/swiftrt/fetch_sources.sh` and `scripts/modern/foundation/upstream.py` download further Swift sources at build time.

@@ -28,3 +28,15 @@ extension AVAssetExportSession {
         }
     }
 }
+
+// A property that is loaded already, without waiting (iOS 16.4).
+extension AVAsynchronousKeyValueLoading {
+    @_silgen_name("$sSo29AVAsynchronousKeyValueLoadingP12AVFoundationE5value2ofqd__AC15AVAsyncPropertyCyxqd__G_tKlF")
+    public func encoreLoadedValue<T>(of property: AVAsyncProperty<Self, T>) throws -> T {
+        switch status(of: property) {
+        case .loaded(let value): return value
+        case .failed(let error): throw error
+        default: throw NSError(domain: "AVFoundationErrorDomain", code: -11800)        // AVError.unknown; its constant is not linked here
+        }
+    }
+}

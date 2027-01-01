@@ -42,6 +42,48 @@ static BOOL layoutIsTheApps(UICollectionView *view) {
     return NO;
 }
 
+static void setDataSource(UICollectionView *, SEL, id);
+static Class backingSource15;
+static const char pendingReload15;
+
+// Swift assigns UIKit's backing object, then its wrapper, before returning to
+// the lazy property's initializer. Only that exact pair shares the first reload.
+static BOOL completesBinding15(UICollectionView *view, id wrapper) {
+    id backing = view.dataSource;
+    if (!wrapper || wrapper == backing || ![backing isKindOfClass:backingSource15]) return NO;
+    SEL implementation = sel_registerName("_diffableDataSourceImpl");
+    return [wrapper respondsToSelector:implementation] &&
+        ((id (*)(id, SEL))objc_msgSend)(wrapper, implementation) == backing;
+}
+
+static inline void setDataSource15(UICollectionView *self, SEL s, id source) {
+    if (!pthread_main_np() || setupFor(self)) { originalSet(self, s, source); return; }
+    id pending = objc_getAssociatedObject(self, &pendingReload15);
+    BOOL handoff = pending && !self.window && completesBinding15(self, source);
+    if (pending && !handoff) objc_setAssociatedObject(self, &pendingReload15, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // In a window the first request must still run immediately, as below.
+    if (self.window) { setDataSource(self, s, source); return; }
+    if (!source || (!handoff && self.dataSource) || !layoutIsTheApps(self)) { originalSet(self, s, source); return; }
+
+    Setup item = {self, starting, NO, NO};
+    starting = &item;
+    @try { originalSet(self, s, source); }
+    @finally { starting = item.previous; }
+    if (!item.waited || handoff) return;
+
+    // A clear or replacement retires this callback, even when the same
+    // source is assigned again before the next main-queue turn.
+    NSObject *ticket = [NSObject new];
+    objc_setAssociatedObject(self, &pendingReload15, ticket, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UICollectionView *view = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UICollectionView *still = view;
+        if (!still || objc_getAssociatedObject(still, &pendingReload15) != ticket) return;
+        objc_setAssociatedObject(still, &pendingReload15, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (still.dataSource) originalInvalidate(still, invalidate);
+    });
+}
+
 static void invalidateForReload(UICollectionView *self, SEL s) {
     Setup *item = pthread_main_np() ? setupFor(self) : NULL;
     if (item && !item->now) { item->waited = YES; return; }
@@ -66,6 +108,15 @@ static void setDataSource(UICollectionView *self, SEL s, id source) {
 __attribute__((constructor)) static void install(void) {
     Class view = objc_getClass("UICollectionView"); invalidate = sel_registerName("_invalidateLayoutForReload");
     Method set = class_getInstanceMethod(view, @selector(setDataSource:)), reload = class_getInstanceMethod(view, invalidate);
+    if (set && !reload && NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 15) {
+        invalidate = sel_registerName("_invalidateLayoutIfNecessaryForReload");
+        reload = class_getInstanceMethod(view, invalidate);
+        if (!reload) return;
+        backingSource15 = objc_getClass("__UIDiffableDataSource");
+        originalInvalidate = (void *)method_setImplementation(reload, (IMP)invalidateForReload);
+        originalSet = (void *)method_setImplementation(set, (IMP)setDataSource15);
+        return;
+    }
     if (!set || !reload) return;
     originalInvalidate = (void *)method_setImplementation(reload, (IMP)invalidateForReload);
     originalSet = (void *)method_setImplementation(set, (IMP)setDataSource);

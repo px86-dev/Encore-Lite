@@ -34,6 +34,7 @@ MODULES = [
     ('EncoreAsyncDefault', ['mobile/AsyncIteratorNext.swift'], None, []),
     ('EncoreAsyncNext', ['missing/runtime/AsyncNext.swift'], None, []),
     ('EncoreContinuations', ['mobile/Continuations.swift'], None, []),
+    ('EncoreLockFlags', ['missing/runtime/LockFlags.swift'], 'os', []),
     ('EncoreCodable128', ['missing/runtime/CodableInt128.swift'], 'Swift', []),
     ('EncoreCurrency', ['missing/runtime/CurrencyNotation.swift'], None, []),
     ('EncoreTaskExecutors', ['missing/runtime/TaskExecutors.swift'], 'Swift', ['-Xfrontend', '-enable-builtin-module']),
@@ -61,6 +62,8 @@ MODULES = [
     ('EncoreAppIntentsAdditions', ['missing/frameworks/AppIntents.swift'], 'AppIntents', []),
     ('EncoreAppShortcuts', ['missing/frameworks/AppShortcuts.swift'], 'AppIntents', []),
     ('EncoreCameraCapture', ['missing/frameworks/CameraCapture.swift'], '_AVKit_SwiftUI', []),
+    ('EncoreGameControllerEvents', ['missing/frameworks/GameControllerEvents.swift'], '_GameController_SwiftUI', []),
+    ('EncoreLockedCamera', ['missing/frameworks/LockedCamera.swift'], 'LockedCameraCapture', []),
     ('EncoreExportStates', ['missing/frameworks/ExportStates.swift'], 'AVFoundation', []),
     ('EncoreTranslationSeam', ['missing/frameworks/Translation.swift'], 'Translation', []),
     ('EncoreFoundationMore', ['missing/frameworks/FoundationMore.swift'], 'Foundation', []),
@@ -80,6 +83,8 @@ MODULES = [
     ('EncoreSymbolImages', ['mobile/SymbolImages.swift'], None, []),
     ('EncoreExecutorDefaults', ['missing/runtime/ExecutorDefaults.swift'], 'Swift', []),
     ('EncoreActivityKit', ['mobile/ActivityKitBackport.swift'], None, ['-DENCORE_MOBILE']),
+    ('EncoreAlarmKit', ['older16/AlarmKit.swift'], 'AlarmKit', ['-I', str(OUT)]),
+    ('EncoreIntentLists', ['older16/IntentLists.swift'], '_AppIntents_UIKit', []),
     ('EncoreContactAccess', ['missing/swiftui/ported/ContactAccess.swift'], 'ContactsUI', []),
     ('EncoreTranslationTask', ['missing/swiftui/ported/TranslationTask.swift'], '_Translation_SwiftUI', []),
     ('EncoreVision', ['missing/frameworks/Vision.swift'], 'Vision', ['-import-objc-header', str(SHIMS / 'missing/frameworks/VisionBridge.h')]),
@@ -139,6 +144,7 @@ SALVAGED = [
     ('EncoreStoreKitMore', ['missing/storeui/StoreKitMore.swift'], 'StoreKit', []),
     ('EncoreMapKitMissing', ['missing/swiftui/MapKitContent.swift'], '_MapKit_SwiftUI', []),
     ('EncoreMore17', ['../tweak/ios17/compat/More17.swift'], 'SwiftUI', []),
+    ('EncoreTextDirection', ['../tweak/ios17/compat/TextDirection17.swift'], 'SwiftUI', ['-enable-experimental-feature', 'ModuleSelector']),
     ('EncoreGlass', ['../tweak/ios17/compat/Glass17.swift', '../tweak/ios17/compat/Text26.swift', 'missing/swiftui/Corners26.swift'], 'SwiftUI', ['-enable-experimental-feature', 'ModuleSelector']),
     ('EncoreCorners', ['missing/uikit/Corners26.swift'], 'UIKit', []),
     ('EncoreSpeech', ['missing/frameworks/Speech26.swift'], 'Speech', []),
@@ -167,14 +173,14 @@ SALVAGED = [
       ('CoreTransferable', 'CoreTransferable'), ('Codable', 'Swift'), ('WebKitProxies', 'WebKit'), ('PassKitLater', 'PassKit'), ('FileTypes', 'UniformTypeIdentifiers'),
       ('ShazamKit', 'ShazamKit'), ('Contacts', 'Contacts'))),
 ]
-CSOURCES = ['mobile/LocalAuthPolicy.m', 'mobile/ControlTaps.m', 'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/ExecutorCheck.c', 'mobile/HookNotice.c', '../tweak/ios17/compat/System26.m',
+CSOURCES = ['mobile/LocalAuthPolicy.m', 'mobile/ControlTaps.m', 'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/ExecutorCheck.c', 'mobile/HookNotice.c', 'mobile/KernelGuards.c', '../tweak/ios17/compat/System26.m',
             'missing/runtime/StringSpan.c', 'mobile/TaskLocalValues.c', 'mobile/BNNSGraph.c', 'mobile/MetalVersions.m', 'mobile/RetargetMetallib.cpp', 'mobile/HostHitTest.m', 'mobile/SystemGesture.c', 'missing/swiftui/Popover.c', 'missing/swiftui/Popover.s', '../tweak/ios17/compat/Period17.c', '../tweak/ios17/compat/SwiftDataSystem.c', 'mobile/NewerSystem.c', 'mobile/ActivityKitRequest.s', 'missing/runtime/TaskEntries.c', 'missing/runtime/DeinitOnExecutor.c', 'missing/runtime/StartOnMainActor.c', '../tweak/ios17/compat/Glyph17.m', '../tweak/ios17/compat/WebCredentials17.m',
             'missing/small/ToolPicker.m', 'mobile/AsyncIteratorThunk.s', 'mobile/AsyncIteratorThunkSize.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/NewerConstants.m', 'mobile/NewerFunctions.m',
             'mobile/MissingFunctions.c', 'mobile/MissingFunctionThunks.s', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'missing/frameworks/Smaller.c',
             'missing/runtime/Descriptors.s', 'runtime/compat.c', 'missing/uikit/UIKitClasses.m', 'missing/uikit/ServiceClasses.m', 'missing/uikit/AVClasses.m',
-            'mobile/HealthTypes.m', 'missing/frameworks/VisionBridge.m', 'missing/runtime/ExecutorWitness.c', 'mobile/OSVersion.m', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', '../tweak/ios17/compat/SearchTab17.m', '../tweak/ios17/compat/Resolvers17.s', '../tweak/ios17/compat/StaticArrays17.c', '../tweak/ios17/compat/Descriptors17.s', '../tweak/ios17/compat/ModelContainer17.s', '../tweak/ios17/compat/Finance17.c', '../tweak/ios17/compat/Encore17.c']
+            'mobile/HealthTypes.m', 'missing/frameworks/VisionBridge.m', 'missing/frameworks/GameControllerInteraction.m', 'missing/runtime/ExecutorWitness.c', 'mobile/OSVersion.m', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', '../tweak/ios17/compat/SearchTab17.m', '../tweak/ios17/compat/Resolvers17.s', '../tweak/ios17/compat/StaticArrays17.c', '../tweak/ios17/compat/Descriptors17.s', '../tweak/ios17/compat/ModelContainer17.s', '../tweak/ios17/compat/Finance17.c', '../tweak/ios17/compat/Encore17.c']
 # Linked whatever is wanted: they work by themselves.
-ALWAYS = ['../tweak/ios17/compat/SwiftDataSystem.c', 'mobile/HookNotice.c', 'mobile/MissingFunctions.c', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'runtime/compat.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/AsyncIteratorThunk.s',
+ALWAYS = ['TypeNames17', '../tweak/ios17/compat/SwiftDataSystem.c', 'mobile/HookNotice.c', 'mobile/KernelGuards.c', 'mobile/MissingFunctions.c', 'mobile/MissingData.c', 'mobile/MissingClasses.m', 'runtime/compat.c', '../tweak/ios17/compat/AssociatedWitness17.c', 'mobile/AsyncIteratorThunk.s',
           'mobile/AsyncIteratorThunkSize.c', 'mobile/MissingFunctionThunks.s', 'mobile/UIKitSelectors.m', 'mobile/AppSelectorGaps.m', 'mobile/OSVersion.m',
           '../tweak/ios17/compat/WebCallback.m', '../tweak/ios17/compat/Traits17.m', 'mobile/LocalAuthPolicy.m', 'mobile/HostHitTest.m', 'mobile/ControlTaps.m', 'mobile/SystemGesture.c',
           'mobile/SymbolNames.m', 'mobile/ImageAsset.m', 'mobile/NewerInitializers.m', 'mobile/MetalVersions.m',
@@ -191,8 +197,13 @@ FORCED += ['_$s9SwiftData6SchemaC16PropertyMetadataV4name7keypath12defaultValue8
 # Bank data, which FinanceKit has since iOS 17.4 (compat/Finance17.c).
 FORCED += ['_$s10FinanceKit0A5StoreC15isDataAvailableySbAC0E4TypeOFZ']
 # What our own function replaces although the system has one, which it calls itself (scripts/compat_symbols.py, shims/mobile/SystemGesture.c).
-REPLACED = {'_$s7SwiftUI4ViewPAAE25encoreHighPriorityGesture_9includingQrqd___AA0G4MaskVtAA0G0Rd__lF' + end:
-            '_$s7SwiftUI4ViewPAAE19highPriorityGesture_9includingQrqd___AA0F4MaskVtAA0F0Rd__lF' + end for end in ('', 'QOMQ')}
+REPLACED = {
+    **{'_$s7SwiftUI4ViewPAAE25encoreHighPriorityGesture_9includingQrqd___AA0G4MaskVtAA0G0Rd__lF' + end:
+       '_$s7SwiftUI4ViewPAAE19highPriorityGesture_9includingQrqd___AA0F4MaskVtAA0F0Rd__lF' + end for end in ('', 'QOMQ')},
+    # iOS 17.0-17.3's SwiftUI.Spring.update omits the initial value when writing `value` back.
+    '_$s7SwiftUI6SpringVAAE12encoreUpdate5value8velocity6target9deltaTimeyxz_xzxSdtAA16VectorArithmeticRzlF':
+        '_$s7SwiftUI6SpringV6update5value8velocity6target9deltaTimeyxz_xzxSdtAA16VectorArithmeticRzlF',
+}
 # The same for functions of the runtime and SwiftUI that have Apple's name in our sources, and those the patcher renames calls to.
 OWN = ['_swift_task_isCurrentExecutor', '_swift_task_localValuePush', '_swift_task_localValuePop',
        '_$ss9TaskLocalC9withValue_9operation4file4lineqd__x_qd__yKXESSSutKlF', '_$ss9TaskLocalC9withValue_9operation4file4lineqd__x_qd__yYaKXESSSutYaKlF',
@@ -226,20 +237,20 @@ def enumerated(run, objects):         # compat/Enumerated26.swift
                                 '-Xfrontend', 'Swift', '-emit-object', HERE / 'compat/Enumerated26.swift', '-o', objects['Enumerated26']])
 
 
-def pack_names(run, objects):       # compat/PackNames17.cpp with a private copy of Swift's demangler
-    swift, out, parts = SWIFT_SOURCES.parents[2], OUT / 'PackNames17.o', []
+def with_demangler(run, objects, name, sources, exported, more=()):         # sources of ours with a private copy of Swift's demangler
+    swift, proto, out, parts = SWIFT_SOURCES.parents[2], ROOT / 'scripts/modern/swiftrt/proto', OUT / (name + '.o'), []
     cxx = ['clang++', '-std=c++17', '-O2', '-w', '-fno-exceptions', '-fno-rtti', '-target', TARGET, *mac_sdk.CLANG, '-DNDEBUG', '-fvisibility=hidden',
            '-fvisibility-inlines-hidden', '-ffile-prefix-map=%s/=' % ROOT, '-DSWIFT_INLINE_NAMESPACE=__encore', '-DSWIFT_RUNTIME_STDLIB_INTERNAL',
-           '-DSWIFT_TARGET_LIBRARY_NAME=swiftRuntimeCore', '-D__SWIFT_CURRENT_DYLIB=swiftCore', '-I', ROOT / 'scripts/modern/swiftrt/proto/gen',
+           '-DSWIFT_TARGET_LIBRARY_NAME=swiftRuntimeCore', '-D__SWIFT_CURRENT_DYLIB=swiftCore', *more, '-iquote', proto, '-I', proto / 'gen',
            *(a for f in ('include', 'stdlib/public/SwiftShims', 'stdlib/public/runtime', 'stdlib/include') for a in ('-I', swift / f)), '-c']
-    for source in [HERE / 'compat/PackNames17.cpp', *(swift / 'stdlib/public/LLVMSupport' / (n + '.cpp') for n in ('SmallVector', 'ErrorHandling')),
+    for source in [*sources, *(swift / 'stdlib/public/LLVMSupport' / (n + '.cpp') for n in ('SmallVector', 'ErrorHandling')),
                    *(swift / 'lib/Demangling' / (n + '.cpp') for n in ('Demangler', 'ManglingUtils', 'Punycode', 'Remangler', 'OldRemangler', 'NodeDumper',
                                                                        'NodePrinter', 'DemanglingErrorHandling', 'CrashReporter'))]:
-        parts.append(OUT / ('pack_%s.part' % source.stem))
-        name, code, error = run('PackNames17', [*cxx, source, '-o', parts[-1]])
+        parts.append(OUT / ('%s_%s.part' % (name, source.stem)))
+        _, code, error = run(name, [*cxx, source, '-o', parts[-1]])
         if code: return name, code, error
-    objects['PackNames17'] = out
-    return run('PackNames17', ['ld', '-r', '-arch', 'arm64', '-exported_symbol', '_encore_pack_conformances', *parts, '-o', out])
+    objects[name] = out
+    return run(name, ['ld', '-r', '-arch', 'arm64', '-exported_symbol', exported, *parts, '-o', out])
 
 
 def main():
@@ -278,6 +289,10 @@ def main():
     def run(name, args):
         r = subprocess.run([str(a) for a in args], cwd=OUT, capture_output=True, text=True)
         return name, r.returncode, r.stderr
+    # What the SDK keeps from Catalyst (shims/older16/stub).
+    _, code, error = run('EncoreActivityStub', SWIFT + ['-module-name', 'EncoreActivityStub', '-Xfrontend', '-module-abi-name', '-Xfrontend', 'ActivityKit', '-enable-library-evolution',
+        '-emit-module', '-emit-module-path', OUT / 'EncoreActivityStub.swiftmodule', SHIMS / 'older16/stub/ActivityKit.swift'])
+    if code: sys.exit(error)
     jobs, objects = [], {}
     with ThreadPoolExecutor(6) as pool:
         for name, sources, abi, more in MODULES:
@@ -297,7 +312,10 @@ def main():
             '-O', '-wmo', '-enable-library-evolution', '-enable-builtin-module', '-suppress-warnings', '-Xfrontend', '-disable-availability-checking',
             *(f for v in ('5.9', '6.0', '6.1', '6.2') for f in ('-Xfrontend', '-define-availability', '-Xfrontend', 'SwiftStdlib %s:iOS 17.0' % v)),
             '-emit-object', ROOT / 'scripts/modern/swiftrt/proto/StdlibInternals.swift', *ranges, SHIMS / 'missing/runtime/RangeSetOperations.swift', '-o', objects['RangeSet']]))
-        jobs.append(pool.submit(pack_names, run, objects))
+        jobs.append(pool.submit(with_demangler, run, objects, 'PackNames17', [HERE / 'compat/PackNames17.cpp'], '_encore_pack_conformances'))
+        proto = ROOT / 'scripts/modern/swiftrt/proto'
+        jobs.append(pool.submit(with_demangler, run, objects, 'TypeNames17', [HERE / 'compat/TypeNames17.cpp', proto / 'lookup.cpp', proto / 'conformances.cpp'],
+                                '_encore_resolve_type_name', ['-DENCORE_SYSTEM_17']))
         jobs.append(pool.submit(enumerated, run, objects))
         failed = [(n, e) for n, c, e in (j.result() for j in jobs) if c]
     for name, error in failed:
@@ -348,7 +366,7 @@ def main():
                 objects[name] = out
                 print('salvaged', name, count, 'names;', left_out, 'declarations left out')
     views = OUT / 'EncoreViews_own.o'; views.write_bytes(objects['EncoreViews'].read_bytes()); objects['EncoreViews'] = views      # the other is kept for next time
-    compat_symbols.keep_system_names(views)
+    compat_symbols.keep_system_names(views, compat_symbols.SYSTEM_NAMES['views.o'])
     aliases = dict(reversed(l.split()) for l in (SHIMS / 'mobile/aliases.txt').read_text().splitlines() if l.strip())      # source -> name
     # Our type for a variadic one of iOS 18, under its names (compat/Resolvers17.s has the function that goes with it).
     ours, theirs = '_$s10AppIntents27EncoreResolverSpecificationV', '_$s10AppIntents28ResolverSpecificationBuilderO0D0V'

@@ -48,7 +48,8 @@ with a higher reported firmware version reach the check. On another iOS Sileo ma
    since Encore Lite, are as the App Store delivered them and require iOS 17 to 27, and updates of patched apps, and for each: decrypts a copy, asks this system which imports it lacks, rewrites the
    binaries and shader libraries, signs them, keeps the originals and replaces the files. A failure is tried three times.
 3. `EncoreCellular` ([source](../tweak/cellular/EncoreCellular.m)), in CommCenter, keeps apps with extensions of kinds iOS 16 does not know from
-   ending the service that runs the modem. On RootHide, tweak injection has to be on for CommCenter.
+   ending the service that runs the modem. On RootHide, tweak injection has to be on for CommCenter. iOS 15 and 17 do not need it: `postinst` removes
+   it there, so nothing of the package is loaded into CommCenter. It removes `EncoreUIKit16` as well, which does nothing there but was loaded into every app.
 4. `EncoreApps16` and the smaller libraries provide what the apps ask for. `widget-memory` raises the widgets' memory limit. iOS sets its own again
    whenever it wakes a widget, so the limits are read every 50 ms; processes are listed only after one was started (issue 136). On RootHide it is signed
    with entitlements of its own ([widget-memory.plist](../tweak/package/widget-memory.plist)): without them it runs in an app's sandbox and sees no widget.
@@ -57,6 +58,10 @@ The app does not open until step 2 has finished, about 20 to 60 seconds after th
 `EncoreLaunch` ([source](../tweak/launch/EncoreLaunch.m)), in SpringBoard, shows an alert when it is opened before that, instead of
 letting it crash. Apps that were restored, or could not be adapted, are not held back: `encore-patch` lists those in
 `/private/var/tmp/encore-launch.plist`. SpringBoard has to be restarted once after installing the package for this.
+
+SpringBoard also refuses to open an app whose signature iOS does not trust, and a patched app has one that was made on the phone. AppSync
+Unified has it trust every app. `EncoreLaunch` does so for the apps that `encore-patch` signed, which are in the same file, so those open
+even where that part of AppSync Unified does not work.
 
 ```
 encore-patch list                  what is installed, and its state
@@ -85,6 +90,7 @@ all in its state folder. While `.manual` is in the folder of requests, patched a
 
 The log names, for each program, the functions that got a stand-in which returns zero (`stand-in:`) and what nothing provides (`nothing provides:`). The
 second kind is NULL in the app: when one ends at address 0, look there first. Strava's crash (issue 128) was in that list.
+`(optional)` behind a name says that the program imports it weakly: it asks whether it is there, or was built for older systems too.
 
 The log is `/var/log/encore-patch.log`; originals are in `/var/lib/encore-lite` (rootless: `/var/jb/var/log/encore-patch.log` and
 `/var/root/Library/encore-lite`). Removing the package restores every app it
@@ -117,7 +123,8 @@ exception: an asynchronous function that was missing got a stand-in under anothe
 new library has it, as `Observations` of iOS 26 in 0.6.0, the app is patched again from the App Store's files (`gainsFromOriginals` in `main.mm`). An app that was adapted from a Mac against `EncoreApps16` stops working then, because the library belongs to the package.
 
 A library that stays encrypted only stops an app that loads it at launch. One that is loaded when the app asks for it is left as it is, and what needs it
-does not work (`loadedAtLaunch` in `main.mm`, issue 154: one of ChatGPT's, on an iPhone 8).
+does not work (`loadedAtLaunch` in `main.mm`, issue 154: one of ChatGPT's, on an iPhone 8). The same goes for one that only an
+extension loads: Google's for sharing stopped the whole app (issue 350).
 
 On a rootless jailbreak the state folder is in root's home folder, and on some phones the control app is not let in there: it said "Looking for apps" and
 nothing else (issue 143). The lists are in `/var/jb/var/lib/encore-lite` as well since 0.5.6, and the app reads them there if it has to. Export Logs says what
@@ -234,7 +241,7 @@ the other, and these have to pass:
 - `tweak/tests/classic_fixups.py FOLDER`: programs in the older `LC_DYLD_INFO` format have the same pointers after the conversion, as Apple's
   `dyld_info` reads them.
 - `tweak/tests/relocate.py`: the paths of the libraries that are not in `/System` on rootful jailbreaks.
-- `tweak/tests/waiting.py`: which apps `EncoreLaunch` holds back.
+- `tweak/tests/waiting.py`: which apps `EncoreLaunch` holds back, and which ones it says are trusted.
 - `tweak/tests/system17.py`: whatever patched and exported apps take from the libraries for iOS 17.0 to 17.3 is in them.
 - `tweak/tests/parity_metallib.py`: every shader library, byte for byte, and that those marked iOS 16.7 until 0.5.5 come out right when they are done again.
 - `tweak/tests/parity_macho.py`: every binary of twelve apps, byte for byte before signing.
@@ -334,7 +341,7 @@ share sheet with it. It works from an app that is patched already or not yet; th
 `/private/var/tmp/encore-exports` and is removed after sharing, or after a day.
 
 - What is still encrypted is decrypted. `EncoreApps16`, the libraries it needs and `EncoreUIKit16` are in `Frameworks/e`, a real folder.
-- `MinimumOSVersion` becomes the iOS 16 version it was exported on, because an older one may lack more. What it was is in `EncoreMinimumOSVersion`.
+- `MinimumOSVersion` becomes the iOS version it was exported on, because an older one may lack more. What it was is in `EncoreMinimumOSVersion`.
 - Extensions of kinds iOS 16 does not know, the Apple Watch app and the App Store's signatures are left out.
 - It is signed ad hoc with the app's own entitlements, without those for jailbreaks. TrollStore or a signing tool signs it again.
 

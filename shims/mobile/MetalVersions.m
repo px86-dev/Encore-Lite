@@ -7,6 +7,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <stdatomic.h>
+#include "../common/CrashNote.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -50,6 +51,15 @@ static NSError *encore_shader_error(id source) {
                          [(id<MTLFunction>)bad name]];
     return [NSError errorWithDomain:MTLLibraryErrorDomain code:MTLLibraryErrorCompileFailure
                            userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+// Apps end themselves over a shader that does not compile, and their report does not say why.
+static void encore_note_shader(id source, NSError *error) {
+    NSString *name = [source respondsToSelector:@selector(label)] ? [source label] : nil;
+    if (!name.length && [source respondsToSelector:@selector(computeFunction)]) name = [[source computeFunction] name];
+    if (!name.length && [source respondsToSelector:@selector(fragmentFunction)]) name = [[source fragmentFunction] name];
+    if (!name.length && [source conformsToProtocol:@protocol(MTLFunction)]) name = [(id<MTLFunction>)source name];
+    encore_crash_note("shader %s: %s", name.UTF8String ?: "?", error.localizedDescription.UTF8String ?: "no error");
 }
 
 static void encore_later(void (^block)(void)) {
@@ -116,29 +126,43 @@ static void encore_guard_device(Class device) {
         case 0:
             guarded = imp_implementationWithBlock(^void *(id self, id source, NSError *__autoreleasing *error) {
                 NSError *failure = encore_shader_error(source);
-                if (failure) { if (error) *error = failure; return NULL; }
-                return ((void *(*)(id, SEL, id, NSError *__autoreleasing *))original)(self, selector, source, error);
+                if (failure) { encore_note_shader(source, failure); if (error) *error = failure; return NULL; }
+                NSError *__autoreleasing why = nil;
+                void *state = ((void *(*)(id, SEL, id, NSError *__autoreleasing *))original)(self, selector, source, &why);
+                if (!state) encore_note_shader(source, why);
+                if (error && (why || !state)) *error = why;
+                return state;
             });
             break;
         case 1:
             guarded = imp_implementationWithBlock(^void *(id self, id source, NSUInteger options, void *reflection, NSError *__autoreleasing *error) {
                 NSError *failure = encore_shader_error(source);
-                if (failure) { if (error) *error = failure; return NULL; }
-                return ((void *(*)(id, SEL, id, NSUInteger, void *, NSError *__autoreleasing *))original)(self, selector, source, options, reflection, error);
+                if (failure) { encore_note_shader(source, failure); if (error) *error = failure; return NULL; }
+                NSError *__autoreleasing why = nil;
+                void *state = ((void *(*)(id, SEL, id, NSUInteger, void *, NSError *__autoreleasing *))original)(self, selector, source, options, reflection, &why);
+                if (!state) encore_note_shader(source, why);
+                if (error && (why || !state)) *error = why;
+                return state;
             });
             break;
         case 2:
             guarded = imp_implementationWithBlock(^(id self, id source, void (^handler)(id, NSError *)) {
                 NSError *failure = encore_shader_error(source);
-                if (failure) { encore_later(^{ handler(nil, failure); }); return; }
-                ((void (*)(id, SEL, id, id))original)(self, selector, source, handler);
+                if (failure) { encore_note_shader(source, failure); encore_later(^{ handler(nil, failure); }); return; }
+                ((void (*)(id, SEL, id, id))original)(self, selector, source, ^(id state, NSError *why) {
+                    if (!state) encore_note_shader(source, why);
+                    handler(state, why);
+                });
             });
             break;
         default:
             guarded = imp_implementationWithBlock(^(id self, id source, NSUInteger options, void (^handler)(id, id, NSError *)) {
                 NSError *failure = encore_shader_error(source);
-                if (failure) { encore_later(^{ handler(nil, nil, failure); }); return; }
-                ((void (*)(id, SEL, id, NSUInteger, id))original)(self, selector, source, options, handler);
+                if (failure) { encore_note_shader(source, failure); encore_later(^{ handler(nil, nil, failure); }); return; }
+                ((void (*)(id, SEL, id, NSUInteger, id))original)(self, selector, source, options, ^(id state, id reflection, NSError *why) {
+                    if (!state) encore_note_shader(source, why);
+                    handler(state, reflection, why);
+                });
             });
             break;
         }

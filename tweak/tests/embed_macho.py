@@ -54,6 +54,10 @@ def commands(data):
 def compare(rel, plain, moved, folder):
     a, _, first = commands(plain)
     b, end, _ = commands(moved)
+    if len(a) != len(b):            # a program over 16 KB does without what nothing on a phone reads (encore_shorten_header), and has to fit then
+        useless = lambda x: isinstance(x, bytes) and (x[:4] in (b'\x2a\0\0\0', b'\x29\0\0\0') or x[:4] == b'\x2c\0\0\0' and x[16:20] == bytes(4)) and x not in b
+        left = [x for x in a if not useless(x)]
+        if len(left) == len(b) and end <= 16384 and struct.unpack_from('<I', plain, 12)[0] == 2: a = left
     if end > first or plain[first:] != moved[first:] or len(a) != len(b) or any(moved[end:first]):
         return 'more than the load commands changed'
     for x, y in zip(a, b):

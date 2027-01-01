@@ -27,6 +27,11 @@ public struct ControlWidgetButton<Label: View, ActionLabel: View, Action>: Contr
         self.action = action
         self.label = label
     }
+    public init(action: Action, @ViewBuilder label: @escaping () -> Label)
+        where ActionLabel == ControlWidgetButtonDefaultActionLabel, Action: OpenIntent {
+        self.action = action
+        self.label = label
+    }
 }
 #endif
 

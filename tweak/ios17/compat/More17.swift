@@ -51,3 +51,14 @@ extension LocalizedStringKey.StringInterpolation {
         appendInterpolation(Text(source, format: format))
     }
 }
+
+extension Spring {
+    // iOS 17.0-17.3's SwiftUI.Spring.update overwrites `value` with the relative displacement instead of
+    // adding it to the starting `value`, so any spring starting away from zero never settles to `target`.
+    public func encoreUpdate<V: VectorArithmetic>(value: inout V, velocity: inout V, target: V, deltaTime: Double) {
+        let delta = target - value
+        let nextVelocity = self.velocity(target: delta, initialVelocity: velocity, time: deltaTime)
+        value += self.value(target: delta, initialVelocity: velocity, time: deltaTime)
+        velocity = nextVelocity
+    }
+}

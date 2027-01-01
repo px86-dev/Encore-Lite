@@ -17,3 +17,20 @@ public struct IntentModes: OptionSet, Hashable, Sendable {
 extension AppIntent {
     public static var supportedModes: EncoreIntents26::IntentModes { .background }
 }
+// Where an intent runs now. On older systems an extension's intents run in the extension, and those of the app where the system started it.
+extension IntentModes {
+    public struct Current: Hashable, Sendable, CustomDebugStringConvertible {
+        let inForeground: Bool
+        public static var background: Self { Self(inForeground: false) }
+        public static var foreground: Self { Self(inForeground: true) }
+        public var canContinueInForeground: Bool { inForeground }
+        public var debugDescription: String { inForeground ? "foreground" : "background" }
+    }
+}
+extension IntentSystemContext {
+    public var currentMode: EncoreIntents26::IntentModes.Current { .background }
+}
+extension AppIntent {
+    // The app cannot be brought to the front from here: "run it again" is what the older error asks for.
+    public func needsToContinueInForegroundError(_ dialog: IntentDialog? = nil, alwaysConfirm: Bool = true) -> AppIntentError { .restartPerform }
+}

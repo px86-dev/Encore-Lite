@@ -1,3 +1,4 @@
+#include "CrashNote.c"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -282,14 +283,60 @@ static size_t enc_protocol_text(const char *protocol, char *out, size_t room) {
     memcpy(out, protocol + 4, n);
     return n;
 }
-static int enc_has_substitution(const char *name, size_t len) {
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)name[i];
-        if (c >= 0x01 && c <= 0x17) i += 4;
-        else if (c >= 0x18 && c <= 0x1f) i += 8;
-        else if (c == 'A' || c == '0') return 1;
+// A protocol's name in the text brings words and shifts the numbers of what comes later, which can refer to earlier words ("07profileB0") and types ("AC").
+// The words can be written out: the identifiers that have some, with their whole text. -1 if something else counts, or if this is not understood.
+enum { ENC_SPELLED = 48 };
+typedef struct { size_t from, to; char text[128]; } enc_spelled;
+static int enc_spell_words(const char *name, size_t len, enc_spelled *out) {
+    struct { const char *at; size_t length; } words[26]; int known = 0, count = 0; char before = 0;
+    for (size_t i = 0; i < len;) {
+        const unsigned char c = (unsigned char)name[i]; const char next = i + 1 < len ? name[i + 1] : 0;
+        if (c >= 0x01 && c <= 0x17) { i += 5; before = 0; continue; }
+        if (c >= 0x18 && c <= 0x1f) { i += 9; before = 0; continue; }
+        if (c < '0' || c > '9') {
+            if (c == 'A') return -1;                        // a type that was there before
+            const size_t step = c == 'S' && next == 'c' ? 3 : c == 'S' || c == 'X' || c == 'Y' || c == 'H' ? 2 : 1;     // "SA", "YA" and "HA" are something else
+            before = step == 1 ? (char)c : 0; i += step; continue;
+        }
+        if (before == 'q' || before == 'd') {               // the number of a generic parameter
+            while (i < len && name[i] >= '0' && name[i] <= '9') i++;
+            before = 0; continue;
+        }
+        if (c == '0' && next == '0') return -1;             // Punycode
+        size_t at = i, length = 0; int more = c == '0'; const int has = more; char text[128];
+        if (more) at++;
+        do {
+            while (more && at < len && ((name[at] >= 'a' && name[at] <= 'z') || (name[at] >= 'A' && name[at] <= 'Z'))) {
+                const int last = name[at] <= 'Z', word = name[at++] - (last ? 'A' : 'a');
+                if (word >= known || length + words[word].length >= sizeof text) return -1;
+                memcpy(text + length, words[word].at, words[word].length); length += words[word].length;
+                if (last) more = 0;
+            }
+            if (at < len && name[at] == '0') { at++; break; }
+            size_t n = 0; const size_t digits = at;
+            while (at < len && name[at] >= '0' && name[at] <= '9' && n < 4096) n = n * 10 + (size_t)(name[at++] - '0');
+            if (at == digits || !n || n > len - at) return -1;
+            const char *part = name + at; size_t start = n;                 // start: of a word, n for none
+            for (size_t k = 0; k <= n; k++) {
+                const char l = k < n ? part[k] : 0, p = k ? part[k - 1] : 0;
+                if (start < n && (l == '_' || !l || (!(p >= 'A' && p <= 'Z') && l >= 'A' && l <= 'Z'))) {
+                    if (k - start >= 2 && known < 26) { words[known].at = part + start; words[known++].length = k - start; }
+                    start = n;
+                }
+                if (start == n && k < n && !(l >= '0' && l <= '9') && l != '_') start = k;
+            }
+            if (has) { if (length + n >= sizeof text) return -1; memcpy(text + length, part, n); length += n; }
+            at += n;
+        } while (more);
+        if (has) {
+            if (count == ENC_SPELLED || !length || (text[0] >= '0' && text[0] <= '9')) return -1;
+            text[length] = 0; out[count].from = i; out[count].to = at;
+            if (snprintf(out[count].text, sizeof out->text, "%zu%s", length, text) >= (int)sizeof out->text) return -1;
+            count++;
+        }
+        i = at; before = 0;
     }
-    return 0;
+    return count;
 }
 static const void *(*enc_orig_existential)(size_t, const void *, size_t, const uintptr_t *);
 
@@ -300,9 +347,12 @@ static const char *enc_translate_locked(const char *name, size_t len, size_t *ou
     if (!packs && !enc_has_missing_type_ref(name, len) && !enc_has_objc_protocol_ref(name, len)) return NULL;
     // Pass 1: output size. Missing types shrink to "yt"; every other reference keeps its length, or becomes a protocol's name.
     size_t need = packs * 6; char text[512];
-    const int spelled = !enc_orig_existential && !packs && !enc_has_substitution(name, len);
+    enc_spelled words[ENC_SPELLED]; int full = !enc_orig_existential && !packs ? enc_spell_words(name, len, words) : -1;
+    const int spelled = full >= 0; if (!spelled) full = 0;
+    int word = 0;
     for (size_t i = 0; i < len;) {
         unsigned char c = (unsigned char)name[i];
+        if (word < full && words[word].from == i) { need += strlen(words[word].text); i = words[word++].to; continue; }
         if (enc_ref_is_missing(name, i, len)) {
             if (i + 5 < len && name[i + 5] == 'y') return NULL;
             need += 2; i += 5;
@@ -316,8 +366,9 @@ static const char *enc_translate_locked(const char *name, size_t len, size_t *ou
     char *out = enc_alloc_near(name, need + 1);
     if (!out) return NULL;
     // Pass 2: write, re-basing relative references to their new position.
-    size_t o = 0;
+    size_t o = 0; word = 0;
     for (size_t i = 0; i < len;) {
+        if (word < full && words[word].from == i) { const size_t n = strlen(words[word].text); memcpy(out + o, words[word].text, n); o += n; i = words[word++].to; continue; }
         for (unsigned p = 0; p < packs; p++) if (begin[p] == i) { memcpy(out + o, "SSSHHp", 6); o += 6; }
         unsigned char c = (unsigned char)name[i];
         int pack = 0;
@@ -459,17 +510,47 @@ static const char *enc_kept_name(const char *name, size_t len) {
 #ifdef ENCORE_IOS15
 // `any Clock<Duration>`: a protocol whose associated types are given (Swift 5.7). A name has a reference to a description of its
 // shape, the types, and "Xj". iOS 15's Swift knows neither. Such a value is laid out like one of `any Clock`, so that is what is said.
-// `shape`: the text of the type in that description, "s5Clock_p..." up to its first "_p".
+// `shape`: the text of the type in that description. The part that says which protocols: "s5Clock_p" of one, "<first>_<others>p" of several (Spotify,
+// issue 304), the same with "Xl" for "p" when they are for classes, and with "Xc" when there is a superclass. "yp...", any (~Copyable & ~Escapable), is Any
+// (CNBC). What comes after says what the types are, or what the value cannot do.
+static int enc_is_lower(unsigned char c) { return c >= 'a' && c <= 'z'; }
+static int enc_is_upper(unsigned char c) { return c >= 'A' && c <= 'Z'; }
+static size_t enc_skip_identifier(const char *text, size_t i) {         // as Demangler::demangleIdentifier: a length and that many letters, words from before
+    int words = 0, puny = 0;
+    if (text[i] == '0') { i++; if (text[i] == '0') { i++; puny = 1; } else words = 1; }
+    do {
+        while (words && (enc_is_lower((unsigned char)text[i]) || enc_is_upper((unsigned char)text[i]))) if (enc_is_upper((unsigned char)text[i++])) words = 0;
+        if (text[i] == '0') return i + 1;
+        size_t length = 0;
+        while (text[i] >= '0' && text[i] <= '9' && length < 1024) length = length * 10 + (size_t)(text[i++] - '0');
+        if (!length) return i;
+        if (puny && text[i] == '_') i++;
+        while (length-- && text[i]) i++;
+    } while (words);
+    return i;
+}
 static size_t enc_shape_prefix(const char *shape) {
+    if (shape[0] == 'y' && shape[1] == 'p') return 2;
+    int list = 0;                               // the "_" behind the first protocol
     for (size_t i = 0; shape[i] && i < 1024;) {
         const unsigned char c = (unsigned char)shape[i];
         if (c >= 0x01 && c <= 0x17) { i += 5; continue; }
         if (c >= 0x18 && c <= 0x1f) { i += 9; continue; }
-        if (c == '_' && shape[i + 1] == 'p') return i + 2;
-        i++;
+        if (c >= '0' && c <= '9') { const size_t next = enc_skip_identifier(shape, i); if (next == i) return 0; i = next; continue; }
+        if (c == 'A') {                         // something that was there before: "A", which one, and the last of them in a capital
+            for (i++; shape[i] && !enc_is_upper((unsigned char)shape[i]) && shape[i] != '_'; i++) {}
+            if (shape[i]) i++;
+            continue;
+        }
+        if (c == 'S' && shape[i + 1]) { i += shape[i + 1] == 'c' && shape[i + 2] ? 3 : 2; continue; }       // of the standard library, by a letter
+        if (c == 'p' && list) return i + 1;
+        if (c == 'X' && (shape[i + 1] == 'l' || shape[i + 1] == 'c')) return i + 2;
+        list |= c == '_'; i++;
     }
     return 0;
 }
+// `any Clock<Duration>.Type` has the same description but for its kind, 2: the type is that of a metatype, which holds other words (LINE).
+static int enc_shape_is_metatype(const void *shape, int unique) { return (((const uint32_t *)shape)[unique ? 0 : 1] & 0xff) == 2; }
 static const char *enc_shape_text(const void *shape, int unique) {     // {flags, text, ...}, one that is not unique has a cache in front
     const int32_t *text = (const int32_t *)shape + (unique ? 1 : 2);
     return (const char *)text + *text;
@@ -506,6 +587,7 @@ static const char *enc_plain_existentials(const char *name, size_t len, size_t *
             int32_t off; memcpy(&off, name + i + 1, 4);
             const char *text = enc_shape_text(name + i + 1 + off, c == 0x0a); const size_t prefix = enc_shape_prefix(text);
             good = prefix && enc_copy_name(out + at, text, prefix); at += prefix;
+            if (good && enc_shape_is_metatype(name + i + 1 + off, c == 0x0a)) { out[at++] = 'X'; out[at++] = 'p'; }
             int open = 1;
             for (i += 5; good && open;) {
                 if (i + 1 >= len) { good = 0; break; }
@@ -525,16 +607,58 @@ static const char *enc_plain_existentials(const char *name, size_t len, size_t *
     *out_len = at;
     return good ? out : NULL;
 }
-static const void *enc_plain_existential(const void *shape, int unique) {
+// The protocols of a shape, from its requirements ("Self: P") instead of its text. The text has names only, and the runtime finds no private protocol by its
+// name ("6Module5Proto33_...LL_p", with the file it is private to). A requirement leads to the description itself.
+// {flags, text, counts of parameters, requirements, key arguments, more}, the same counts for what is given, then the requirements {flags, parameter, what}.
+// Returns how many, -1 for what is not read here; `any`: 0 if only a class can have them (ProtocolClassConstraint).
+static int enc_shape_protocols(const void *shape, int unique, uintptr_t *out, int room, size_t *any) {
+    const char *at = (const char *)shape + (unique ? 0 : 4);
+    uint32_t flags; uint16_t counts[4]; int found = 0;
+    memcpy(&flags, at, 4); memcpy(counts, at + 8, 8); at += 16;
+    if ((flags & 0x100) && !(flags & 0x1000)) return -1;            // lists of parameters that are not the usual ones
+    if (flags & 0x2000) return -1;                                  // packs
+    at += (flags & 0x100 ? 8 : 0) + (flags & 0x200 ? 4 : 0) + (flags & 0x400 ? 4 : 0);
+    if (!(flags & 0x800)) at += (counts[0] + 3) & ~3;
+    *any = 1;
+    for (int i = 0; i < counts[1]; i++, at += 12) {
+        uint32_t what; int32_t who, target; memcpy(&what, at, 4); memcpy(&who, at + 4, 4); memcpy(&target, at + 8, 4);
+        if (strcmp(at + 4 + who, flags & 0x100 ? "qd__" : "x")) continue;                   // not Self
+        if ((what & 0x1f) == 0x1f) { *any = 0; continue; }          // AnyObject
+        if ((what & 0x1f) == 2) return -1;                          // a superclass
+        if (what & 0x1f) continue;                                  // what its types are
+        uintptr_t protocol = (uintptr_t)(at + 8 + (target & ~3));
+        if (target & 1) protocol = *(const uintptr_t *)protocol;
+        if (!protocol || found == room) return -1;
+        if (target & 2) { protocol |= 1; *any = 0; }                // one of Objective-C
+        else if (!(*(const uint32_t *)protocol >> 16 & 1)) *any = 0;
+        out[found++] = protocol;
+    }
+    return found;
+}
+static const void *enc_required_existential(const void *shape, int unique) {
+    uintptr_t protocols[16]; size_t any; const int count = enc_shape_protocols(shape, unique, protocols, 16, &any);
+    if (count <= 0) return NULL;
+    const void *(*make)(size_t, const void *, size_t, const uintptr_t *) = (const void *(*)(size_t, const void *, size_t, const uintptr_t *))old_sym("swift_getExistentialTypeMetadata");
+    const void *type = make ? make(any, NULL, (size_t)count, protocols) : NULL;
+    if (!type || !enc_shape_is_metatype(shape, unique)) return type;
+    const void *(*meta)(const void *) = (const void *(*)(const void *))old_sym("swift_getExistentialMetatypeMetadata");
+    return meta ? meta(type) : NULL;
+}
+static const void *enc_named_existential(const void *shape, int unique) {
     static const void *(*lookup)(const char *, size_t, const void *, const void *const *);
     if (!lookup) lookup = (const void *(*)(const char *, size_t, const void *, const void *const *))dlsym(RTLD_DEFAULT, "swift_getTypeByMangledNameInContext");
-    const char *text = enc_shape_text(shape, unique); const size_t prefix = enc_shape_prefix(text);
+    const char *text = enc_shape_text(shape, unique); size_t prefix = enc_shape_prefix(text);
     pthread_mutex_lock(&g_mangle_mu);
-    char *copy = prefix ? enc_alloc_near(text, prefix + 1) : NULL;
+    char *copy = prefix ? enc_alloc_near(text, prefix + 3) : NULL;
     pthread_mutex_unlock(&g_mangle_mu);
     if (!copy || !enc_copy_name(copy, text, prefix)) return NULL;
+    if (enc_shape_is_metatype(shape, unique)) { copy[prefix++] = 'X'; copy[prefix++] = 'p'; }
     copy[prefix] = 0;
     return lookup(copy, prefix, NULL, NULL);
+}
+static const void *enc_plain_existential(const void *shape, int unique) {
+    const void *type = enc_named_existential(shape, unique);
+    return type ? type : enc_required_existential(shape, unique);
 }
 // Asked for by code of the app itself, once for each type: the result is kept there.
 __attribute__((visibility("default"))) const void *swift_getExtendedExistentialTypeMetadata(const void *shape, const void *const *arguments) { return enc_plain_existential(shape, 0); }
@@ -740,6 +864,7 @@ static void enc_note_failed_name(const char *name, size_t len, int translated) {
     os_log_error(OS_LOG_DEFAULT, "encore: type name failed%{public}s %{public}s+0x%lx len=%zu %{public}s",
                  translated ? " (translated)" : "", image,
                  offset, len, text);
+    encore_crash_note("type name failed: %s+0x%lx len=%zu %s", image, offset, len, text);
 }
 
 // Hook libswiftCore's swift_getTypeByMangledName when ElleKit is available.
@@ -762,9 +887,13 @@ int encore_resolve_type_name(size_t request, const char *name, size_t len, const
 
 static enc_type_lookup enc_hook_type_by_name(size_t request, const char *name, size_t len, const void *const *args,
                                              const void *substitution, const void *witnesses) {
+    enc_type_lookup result;
+    // Without hooks nothing corrects what iOS makes of the synthetic protocol (enc_existential): a value with room for a witness table that is not there, and all
+    // that comes behind it in a tuple is read from the wrong place (Waze and Uber on RootHide). The library's own reader knows such protocols.
+    if (!enc_orig_existential && enc_has_objc_protocol_ref(name, len) && !enc_has_missing_type_ref(name, len) &&
+        encore_resolve_type_name(request, name, len, args, substitution, 1, &result)) return result;
     size_t tlen = len;
     const char *tname = encore_translate_mangled(name, len, &tlen);
-    enc_type_lookup result;
     if (encore_resolve_type_name(request, tname, tlen, args, substitution, 0, &result)) return result;
 #ifdef ENCORE_IOS15
     size_t plain = 0; const char *simple = enc_plain_existentials(tname, tlen, &plain);
@@ -818,11 +947,11 @@ static enc_type_lookup enc_override_type_by_name(size_t request, const char *nam
     g_enc_orig_type_by_name = original;
     return enc_hook_type_by_name(request, name, len, args, substitution, witnesses);
 }
-static int enc_set_override(const uint32_t *code) {
-    const void *(*lookup)(const char *, size_t, const void *, const void *const *) = (const void *(*)(const char *, size_t, const void *, const void *const *))old_sym("swift_getTypeByMangledNameInContext");
+static int enc_overridden;                      // whether that is done: every name then comes to enc_hook_type_by_name
+// `code`: such a function, which was called before, as its first call would overwrite what is set here.
+__attribute__((visibility("hidden"))) int encore_set_override(const uint32_t *code, void *replacement) {
     Dl_info own;
-    if (!code || !lookup || !dladdr(code, &own) || !own.dli_fbase) return 0;
-    lookup("Si", 2, NULL, NULL);            // the first call, if there was none: it would overwrite what is set here
+    if (!code || !dladdr(code, &own) || !own.dli_fbase) return 0;
     for (int i = 0; i < 48; i++) {
         const uint32_t adrp = code[i], ldr = code[i + 1], base = adrp & 31, value = ldr & 31;
         if ((adrp & 0x9f000000) != 0x90000000 || (ldr & 0xffc00000) != 0xf9400000 || (ldr >> 5 & 31) != base) continue;
@@ -838,16 +967,45 @@ static int enc_set_override(const uint32_t *code) {
             ours |= data && (uint8_t *)slot >= data && (uint8_t *)slot + sizeof *slot <= data + size;
         }
         if (!ours || *slot) return 0;
-        __atomic_store_n(slot, (void *)enc_override_type_by_name, __ATOMIC_RELEASE);
+        __atomic_store_n(slot, replacement, __ATOMIC_RELEASE);
         return 1;
     }
     return 0;
+}
+static int enc_set_override(const uint32_t *code) {
+    const void *(*lookup)(const char *, size_t, const void *, const void *const *) = (const void *(*)(const char *, size_t, const void *, const void *const *))old_sym("swift_getTypeByMangledNameInContext");
+    if (!code || !lookup) return 0;
+    lookup("Si", 2, NULL, NULL);
+    return enc_overridden = encore_set_override(code, (void *)enc_override_type_by_name);
+}
+
+// swift_getTypeByMangledName itself. libswiftCore exports it since iOS 15.4: on 15.0 to 15.3 there is no name to ask for, and without it no newer
+// type name could be read there (issues 205, 208, 212 and 218). The functions around it call it before anything else, so it is where
+// the first call of all three of them goes.
+static void *enc_first_call(const uint32_t *code) {
+    for (int i = 0; code && i < 64; i++) {
+        if ((code[i] & 0xfc000000) == 0x94000000) return (void *)(code + i + ((int32_t)(code[i] << 6) >> 6));      // bl
+        if ((code[i] & 0xfffff800) == 0xd65f0800 || (code[i] & 0xfffffc1f) == 0xd65f0000) break;                   // ret
+    }
+    return NULL;
+}
+static void *enc_type_by_name(void) {
+    void *known = old_sym("swift_getTypeByMangledName");
+    if (known) return known;
+    static const char *const callers[] = {"swift_getTypeByMangledNameInContext", "swift_getTypeByMangledNameInContextInMetadataState", "swift_getTypeByMangledNameInEnvironment"};
+    void *found = NULL; Dl_info here, there;
+    for (int i = 0; i < 3; i++) {
+        void *caller = old_sym(callers[i]), *called = enc_first_call(caller);
+        if (!called || (found && called != found) || !dladdr(caller, &here) || !dladdr(called, &there) || here.dli_fbase != there.dli_fbase) return NULL;
+        found = called;
+    }
+    return found;
 }
 
 __attribute__((constructor))
 static void encore_hook_mangled_names(void) {
     EncoreHookFunction hook = encoreHookFunction();
-    void *target = old_sym("swift_getTypeByMangledName");
+    void *target = enc_type_by_name();
     if (hook && target) hook(target, (void *)enc_hook_type_by_name, (void **)&g_enc_orig_type_by_name);
     else if (!enc_set_override(target)) os_log_error(OS_LOG_DEFAULT, "encore: newer type names cannot be read here");
     void *child = enc_follow_branch(old_sym("swift_reflectionMirror_recursiveChildMetadata"));
@@ -869,10 +1027,16 @@ static const void *enc_retry_lookup(void *context) {
     struct enc_retry *r = context;
     return r->fn(r->name, r->len, r->ctx, r->args);
 }
+// What the entry points below say to iOS. A name with an Objective-C protocol stays as it is where nothing but the replacement corrects it, which has to see it.
+static const char *enc_entry_name(const char *name, size_t len, size_t *out_len) {
+    if (!enc_overridden || !name || !len || !enc_has_objc_protocol_ref(name, len) || enc_has_missing_type_ref(name, len)) return encore_translate_mangled(name, len, out_len);
+    *out_len = len;
+    return name;
+}
 const void *swift_getTypeByMangledNameInContext2(const char *name, size_t len, const void *ctx, const void *const *args) {
     static fn_tbm fn; if (!fn) fn = (fn_tbm)old_sym("swift_getTypeByMangledNameInContext");
     size_t tlen = len;
-    const char *tname = encore_translate_mangled(name, len, &tlen);
+    const char *tname = enc_entry_name(name, len, &tlen);
     const void *result = fn ? fn(tname, tlen, ctx, args) : NULL;
     if (!result) {
         enc_note_failed_name(name, len, tname != name);
@@ -885,7 +1049,7 @@ typedef const void *(*fn_state)(size_t, const char *, size_t, const void *, cons
 const void *swift_getTypeByMangledNameInContextInMetadataState2(size_t st, const char *name, size_t len, const void *ctx, const void *const *args) {
     static fn_state fn; if (!fn) fn = (fn_state)old_sym("swift_getTypeByMangledNameInContextInMetadataState");
     size_t tlen = len;
-    const char *tname = encore_translate_mangled(name, len, &tlen);
+    const char *tname = enc_entry_name(name, len, &tlen);
     const void *result = fn ? fn(st, tname, tlen, ctx, args) : NULL;
     if (!result) enc_note_failed_name(name, len, tname != name);
     return result;
@@ -895,7 +1059,7 @@ const void *swift_getTypeByMangledNameInContextInMetadataState2(size_t st, const
 const void *swift_getTypeByMangledNameInContext(const char *name, size_t len, const void *ctx, const void *const *args) {
     static fn_tbm fn; if (!fn) fn = (fn_tbm)old_sym("swift_getTypeByMangledNameInContext");
     size_t tlen = len;
-    const char *tname = encore_translate_mangled(name, len, &tlen);
+    const char *tname = enc_entry_name(name, len, &tlen);
     const void *result = fn ? fn(tname, tlen, ctx, args) : NULL;
     if (!result) {
         enc_note_failed_name(name, len, tname != name);
@@ -907,7 +1071,7 @@ const void *swift_getTypeByMangledNameInContext(const char *name, size_t len, co
 const void *swift_getTypeByMangledNameInContextInMetadataState(size_t st, const char *name, size_t len, const void *ctx, const void *const *args) {
     static fn_state fn; if (!fn) fn = (fn_state)old_sym("swift_getTypeByMangledNameInContextInMetadataState");
     size_t tlen = len;
-    const char *tname = encore_translate_mangled(name, len, &tlen);
+    const char *tname = enc_entry_name(name, len, &tlen);
     const void *result = fn ? fn(st, tname, tlen, ctx, args) : NULL;
     if (!result) enc_note_failed_name(name, len, tname != name);
     return result;

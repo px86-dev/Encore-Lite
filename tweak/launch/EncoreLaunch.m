@@ -193,14 +193,14 @@ static BOOL held(id application, BOOL ring) {
     NSString *name = get(application, "displayName");
     if (![name isKindOfClass:NSString.class] || !name.length) name = url.lastPathComponent.stringByDeletingPathExtension;
     if (waits && ring && rings) look(url.path);
-    else if (waits) explain([NSString stringWithFormat:ELText(@"“%@” Is Not Ready Yet", @"“%@”尚未准备就绪"), name],
+    else if (waits) explain([NSString stringWithFormat:ELText(@"“%@” Is Not Ready Yet", @"“%@”尚未就绪"), name],
                        [NSString stringWithFormat:ELText(@"Encore Lite is still adapting it for %@. This usually takes about a minute. Try again shortly.",
-                                                         @"Encore Lite 正在为此 App 适配 %@。通常需要约一分钟，请稍后再试。"), ELSystemName()], url.path, host);
+                                                         @"Encore Lite 正在适配此 App，以便在 %@ 上运行。通常需要 1 分钟左右，请稍后再试。"), ELSystemName()], url.path, host);
     // It opens all the same, and most likely closes at once: say why.
     else explain([NSString stringWithFormat:ELText(@"“%@” Could Not Be Adapted", @"“%@”适配失败"), name],
                  [NSString stringWithFormat:ELText(@"It will probably close right away. Keep the phone unlocked: Encore Lite tries again within half an hour. "
                                                    "If this stays, use Export Logs in the Encore Lite app.\n\n%@",
-                                                   @"此 App 可能会立即闪退。请保持设备解锁，Encore Lite 会在半小时内重试。若问题仍然存在，请在 Encore Lite 的“故障排查”中选择“导出日志”。\n\n%@"), ELReason(failure)], nil, host);
+                                                   @"App 打开后可能会立即退出。请保持设备解锁。若未达到重试上限，Encore Lite 会在半小时内自动重试。如果问题仍未解决，请在 Encore Lite 的“故障排查”中轻点“导出日志”。\n\n%@"), ELReason(failure)], nil, host);
     return waits;
 }
 
@@ -220,10 +220,10 @@ static void watchWithoutHooks(int pid, int looks) {
         NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Info.plist"]];
         NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"];
         if (![name isKindOfClass:NSString.class] || !name.length) name = app.lastPathComponent.stringByDeletingPathExtension;
-        explain([NSString stringWithFormat:ELText(@"“%@” Needs Tweak Injection", @"“%@”需要开启插件注入"), name],
+        explain([NSString stringWithFormat:ELText(@"“%@” Needs Tweak Injection", @"“%@”未开启插件注入"), name],
                 [NSString stringWithFormat:ELText(@"Encore Lite has to repair parts of %@ while this app runs, and tweak injection is turned off for it. "
                         "Turn it on for this app in your jailbreak’s settings (on RootHide: the app list), then open it again.",
-                       @"Encore Lite 需要在此 App 运行时修复 %@ 的兼容性问题。请在越狱工具的设置中为此 App 开启插件注入，然后重新打开 App。使用 RootHide 时，请在 App 列表中开启。"), ELSystemName()], nil, ELHostVersion());
+                       @"Encore Lite 需要在 App 运行时解决与 %@ 的兼容性问题。请在越狱工具的设置中为此 App 开启插件注入，然后重新打开 App。使用 RootHide 时，请在 App 列表中开启插件注入。"), ELSystemName()], nil, ELHostVersion());
     } else if (looks > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ watchWithoutHooks(pid, looks - 1); });
 }
 

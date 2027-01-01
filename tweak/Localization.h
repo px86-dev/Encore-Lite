@@ -35,60 +35,97 @@ static inline NSString *ELReason(NSString *reason) {
     static NSDictionary<NSString *, NSString *> *messages, *prefixes, *suffixes;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        NSString *system = ELSystemName();
+        NSString *unsupported = [@" is not supported on " stringByAppendingString:system];
+        NSString *noAdapt = [NSString stringWithFormat:@"Encore Lite 无法在 %@ 上适配 App", system];
         messages = @{
-            @"iOS stopped it before it was finished, probably because memory was short": @"iOS 提前终止了任务，可能是内存不足",
+            @"iOS stopped it before it was finished, probably because memory was short": @"iOS 提前终止了任务，可能是因为内存不足",
             @"not enough free space": @"可用存储空间不足",
             @"the check did not finish": @"检查未完成",
-            @"its program could not be rewritten": @"无法改写主程序",
-            @"cannot write the record": @"无法写入记录",
+            @"its program could not be rewritten": @"无法改写 App 主程序",
+            @"cannot write the record": @"无法保存适配记录",
+            @"cannot write the list": @"无法保存 App 列表",
             @"unknown error": @"未知错误",
-            @"nobody is signed in to the App Store": @"App Store 尚未登录",
-            // What encore-decrypt says (reason in encore-decrypt.go), after "decryption failed (1): ".
-            @"the app was downloaded with another Apple ID": @"此 App 是用其他 Apple ID 下载的",
-            @"Apple did not authorize this device for the Apple ID": @"Apple 未授权此设备使用该 Apple ID",
-            @"this network refuses Apple's download server; try another one, or turn the VPN off or on": @"当前网络无法访问 Apple 下载服务器，请更换网络，或者关闭或打开 VPN 后重试",
+            @"nobody is signed in to the App Store": @"尚未登录 App Store",
+            @"iOS does not say which extensions it knows": @"无法获取 iOS 支持的扩展类型",
+            @"this version of iOS is not supported": @"Encore Lite 不支持当前 iOS 版本",
+            [@"patch" stringByAppendingString:unsupported]: noAdapt,
+            [@"patching" stringByAppendingString:unsupported]: noAdapt,
+            [@"settle" stringByAppendingString:unsupported]: noAdapt,
+            [@"anyway" stringByAppendingString:unsupported]: noAdapt,
+            [@"update" stringByAppendingString:unsupported]: [NSString stringWithFormat:@"Encore Lite 无法在 %@ 上更新适配方案", system],
+            [@"exporting" stringByAppendingString:unsupported]: [NSString stringWithFormat:@"Encore Lite 无法在 %@ 上导出 IPA", system],
+            // Reasons from encore-decrypt.
+            @"the app was downloaded with another Apple ID": @"下载此 App 时使用了其他 Apple ID",
+            @"Apple did not authorize this device for the Apple ID": @"Apple 未授权本机使用此 Apple ID",
+            @"this network refuses Apple's download server; try another one, or turn the VPN off or on": @"当前网络无法连接到 Apple 下载服务器。请切换网络后重试，也可尝试开启或关闭 VPN",
             @"a download did not finish; check the connection and try again": @"下载未完成，请检查网络连接后重试",
-            @"iOS stopped it, probably because memory was short": @"iOS 提前终止了任务，可能是内存不足",
+            @"iOS stopped it, probably because memory was short": @"iOS 终止了任务，可能是因为内存不足",
         };
         prefixes = @{
-            @"decryption failed (": @"解密失败 (",
-            @"encore-patch ended unexpectedly (": @"encore-patch 意外退出 (",
-            @"cannot copy the app: ": @"无法复制 App，",
-            @"cannot remove the mark: ": @"无法移除标记，",
+            @"decryption failed (": @"解密失败（",
+            @"encore-patch ended unexpectedly (": @"encore-patch 意外退出（",
+            @"cannot copy the app: ": @"无法复制 App：",
+            @"cannot remove the mark: ": @"无法移除标记：",
             @"cannot read ": @"无法读取 ",
             @"cannot write ": @"无法写入 ",
             @"cannot create ": @"无法创建 ",
-            @"cannot keep ": @"无法备份 ",
-            @"cannot sign ": @"无法签名 ",
+            @"cannot keep ": @"无法保存 ",
+            @"cannot sign ": @"签名失败：",
             @"missing ": @"缺少 ",
             @"TrollStore did not install it (": @"TrollStore 未能安装 (",
             @"no App Store files kept for ": @"未保留以下 App 的原始文件：",
         };
         suffixes = @{
-            @" is still encrypted": @" 仍处于加密状态",
-            @" is not one that Encore Lite patches": @" 不是 Encore Lite 会打补丁的 App",
-            @" cannot be read": @" 无法读取",
-            @" is not installed": @" 尚未安装",
-            @" is not patched": @" 尚未打补丁",
-            @" is patched already": @" 已打过补丁",
-            @" is not as the App Store delivered it": @" 与 App Store 原版不符",
-            @" disappeared": @" 已不存在",
-            [NSString stringWithFormat:@" supports %@ already", ELSystemName()]: [NSString stringWithFormat:@" 已支持 %@", ELSystemName()],
-            @" has no libraries of Encore Lite in it": @" 未包含 Encore Lite 兼容库",
-            @" was reinstalled or updated since; nothing to restore": @" 已重新安装或更新，无法恢复",
-            @" was only signed again, and does not open without that": @" 仅重新签名过，恢复后将无法打开",
-            @" still needs them, patch it first": @" 仍需使用这些文件，请先打补丁",
+            @" is still encrypted": @"尚未解密",
+            @" is not one that Encore Lite patches": @"不在 Encore Lite 的适配范围内",
+            @" cannot be read": @"无法读取",
+            @" is not installed": @"尚未安装",
+            @" is not patched": @"尚未适配",
+            @" is patched already": @"已适配",
+            @" does not run without a patch": @"需要适配才能运行",
+            @" is not as the App Store delivered it": @"与 App Store 原版不符",
+            @" disappeared": @"已不存在",
+            [NSString stringWithFormat:@" supports %@ already", system]: [NSString stringWithFormat:@"已支持 %@", system],
+            @" has no libraries of Encore Lite in it": @"未包含 Encore Lite 兼容库",
+            @" was reinstalled or updated since; nothing to restore": @"已重新安装或更新，没有可恢复的原始文件",
+            @" was only signed again, and does not open without that": @"仅经过重新签名，恢复原版后将无法打开",
+            @" still needs them, patch it first": @"仍需使用这些文件。请先完成适配",
+            @" exports nothing": @"未导出任何符号",
+            [@" is encrypted; decryption is not supported on " stringByAppendingString:system]:
+                [NSString stringWithFormat:@"已加密，Encore Lite 无法在 %@ 上解密", system],
         };
     });
     if (messages[reason]) return messages[reason];
+    NSString *decrypt = @"decryption failed (";
     NSRange why = [reason rangeOfString:@"): "];
-    if ([reason hasPrefix:@"decryption failed ("] && why.length) {
+    if ([reason hasPrefix:decrypt] && why.length && why.location >= decrypt.length) {
         NSString *said = [reason substringFromIndex:NSMaxRange(why)];
-        return [NSString stringWithFormat:@"%@%@)：%@", prefixes[@"decryption failed ("], [reason substringWithRange:NSMakeRange(19, why.location - 19)], messages[said] ?: said];
+        NSString *code = [reason substringWithRange:NSMakeRange(decrypt.length, why.location - decrypt.length)];
+        return [NSString stringWithFormat:@"解密失败（%@）：%@", code, messages[said] ?: said];
     }
-    for (NSString *prefix in prefixes)
-        if ([reason hasPrefix:prefix]) return [prefixes[prefix] stringByAppendingString:[reason substringFromIndex:prefix.length]];
-    for (NSString *suffix in suffixes)
-        if ([reason hasSuffix:suffix]) return [[reason substringToIndex:reason.length - suffix.length] stringByAppendingString:suffixes[suffix]];
+    NSString *head = @"the kept copy of ", *tail = @" is missing";
+    if ([reason hasPrefix:head] && [reason hasSuffix:tail] && reason.length > head.length + tail.length) {
+        NSString *file = [reason substringWithRange:NSMakeRange(head.length, reason.length - head.length - tail.length)];
+        return [NSString stringWithFormat:@"找不到“%@”的备份", file];
+    }
+    head = @"the App Store files of ";
+    tail = @" were deleted: get it from the App Store again";
+    if ([reason hasPrefix:head] && [reason hasSuffix:tail] && reason.length > head.length + tail.length) {
+        NSString *app = [reason substringWithRange:NSMakeRange(head.length, reason.length - head.length - tail.length)];
+        return [NSString stringWithFormat:@"“%@”的原始文件已删除，请从 App Store 重新下载", app];
+    }
+    for (NSString *prefix in prefixes) {
+        if (![reason hasPrefix:prefix]) continue;
+        NSString *detail = [reason substringFromIndex:prefix.length];
+        if ([prefix hasSuffix:@"("] && [detail hasSuffix:@")"])
+            detail = [[detail substringToIndex:detail.length - 1] stringByAppendingString:@"）"];
+        return [prefixes[prefix] stringByAppendingString:detail];
+    }
+    for (NSString *suffix in suffixes) {
+        if (![reason hasSuffix:suffix]) continue;
+        NSString *name = [reason substringToIndex:reason.length - suffix.length];
+        return [NSString stringWithFormat:@"“%@”%@", name, suffixes[suffix]];
+    }
     return reason;
 }

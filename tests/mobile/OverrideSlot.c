@@ -24,7 +24,13 @@ int main(void) {
         if (n != strlen(want) || memcmp(text, want, n)) { printf("%s: %.*s\n", protocol, (int)n, text); bad++; } } while (0)
     TEXT("NSCopying", "So9NSCopying"); TEXT("_TtP6Module5Proto_", "6Module5Proto"); TEXT("_TtP6Module5Prot_", ""); TEXT("_TtP6Module5Proto_x", "");
     TEXT("_TtP6ModuleP33_0123456789ABCDEF0123456789ABCDEF5Proto_", ""); TEXT("ANameThatIsLongerThanTheRoomThereIsForItInThisTestSoItIsNotTaken", "");
-    if (enc_has_substitution("\x0c" "A0A0_p", 7) || !enc_has_substitution("SayAA_pG", 8)) { printf("substitutions\n"); bad++; }
+    // Swift's demangler reads both spellings of these alike (3633 names of the library and of apps were compared).
+#define WORDS(name, want) do { enc_spelled w[ENC_SPELLED]; const size_t len = strlen(name); const int count = enc_spell_words(name, len, w); char got[256]; size_t n = 0; int k = 0; \
+        for (size_t i = 0; count >= 0 && i < len;) if (k < count && w[k].from == i) { n += (size_t)sprintf(got + n, "%s", w[k].text); i = w[k++].to; } else got[n++] = name[i++]; \
+        got[n] = 0; if (strcmp(count < 0 ? "-" : got, want)) { printf("%s: %s\n", name, count < 0 ? "-" : got); bad++; } } while (0)
+    WORDS("Si15stringsProvider_Si07profileB0Sit", "Si15stringsProvider_Si15profileProviderSit");
+    WORDS("Si13windowManager_Si03bigaB0t", "Si13windowManager_Si16bigwindowManagert");
+    WORDS("Si13windowManager_Si0A0t", "Si13windowManager_Si6windowt"); WORDS("q0_3one_Sit", "q0_3one_Sit"); WORDS("SayAA_pG", "-"); WORDS("SA0A0", "-");
     printf(bad ? "FAILED %d\n" : "Place for a replacement passed\n", bad);
     return bad != 0;
 }

@@ -47,6 +47,7 @@ static uint32_t (*resolve)(Weak);
 static void (*invalidateValue)(uint32_t);
 static CFTypeRef (*graphFor)(uint32_t);
 static void (*needsUpdate)(CFTypeRef);
+static const void *(*contextOf)(CFTypeRef);             // SwiftUI's object for the graph, which its hosting view holds
 
 // A view with a property wrapper (@Environment, @Bindable, ...) is a DynamicBody. When its attribute is invalidated, it runs
 // its body only if a wrapper or the view itself changed, or if it has no value yet. A changed model is neither, so such a
@@ -69,12 +70,38 @@ static const void *outputValueOnce(const void *type) {
 }
 
 // Other rules take a missing value for "set everything up", which must not happen twice.
-static _Bool isDynamicBody(uint32_t attr) {
-    if (!attributeInfo) return 0;
+static const char *ruleName(uint32_t attr) {
+    if (!attributeInfo || (attr & 3)) return "";
     const uintptr_t *metadata = *attributeInfo(attr).type;
-    if (!metadata || metadata[0] != 0x200) return 0;       // a struct; its descriptor names it
+    if (!metadata || metadata[0] != 0x200) return "";      // a struct; its descriptor names it
     const int32_t *name = (const int32_t *)metadata[1] + 2;
-    return !strcmp((const char *)name + *name, "DynamicBody");
+    return (const char *)name + *name;
+}
+static _Bool isDynamicBody(uint32_t attr) { return !strcmp(ruleName(attr), "DynamicBody"); }
+
+// Whether a reader is the body of a view: that runs as a whole, so a single read says that it has seen every change before it.
+// A layout can read some of its models and not others.
+_Bool encoreReaderIsBody(uint64_t reader) {
+    if (!pthread_main_np() || !resolve || !none) return 0;
+    const uint32_t attr = resolve((Weak){(uint32_t)reader, (uint32_t)(reader >> 32)});
+    if (!attr || attr == *none) return 0;
+    const char *name = ruleName(attr);
+    return !strcmp(name, "DynamicBody") || !strcmp(name, "StaticBody");
+}
+
+// Whether a reader is the attribute that makes and updates a UIKit representable.
+_Bool encoreReaderIsRepresentable(uint64_t reader) {
+    if (!pthread_main_np() || !resolve || !none) return 0;
+    const uint32_t attr = resolve((Weak){(uint32_t)reader, (uint32_t)(reader >> 32)});
+    return attr && attr != *none && !strcmp(ruleName(attr), "PlatformViewChild");
+}
+
+// Whether a reader is a container that makes its children: what is read then belongs to a value being set up, such as the first
+// value of a @State. Newer versions do not watch that, and the container does not read it again.
+_Bool encoreReaderIsContainer(uint64_t reader) {
+    if (!pthread_main_np() || !resolve || !none) return 0;
+    const uint32_t attr = resolve((Weak){(uint32_t)reader, (uint32_t)(reader >> 32)});
+    return attr && attr != *none && !strcmp(ruleName(attr), "DynamicContainerInfo");
 }
 
 static void runBodyOnce(uint32_t attr) {
@@ -98,6 +125,7 @@ static void loadGraph(void) {
     invalidateValue = dlsym(RTLD_DEFAULT, "AGGraphInvalidateValue");
     graphFor = dlsym(RTLD_DEFAULT,"AGGraphGetAttributeGraph");
     needsUpdate = dlsym(RTLD_DEFAULT,"AGGraphSetNeedsUpdate");
+    contextOf = dlsym(RTLD_DEFAULT, "AGGraphGetContext");
     attributeInfo = dlsym(RTLD_DEFAULT, "AGGraphGetAttributeInfo");
     EncoreHookFunction hook = encoreHookFunction();
     void *output = dlsym(RTLD_DEFAULT, "AGGraphGetOutputValue");
@@ -123,27 +151,37 @@ uint64_t encoreViewReader(void) {
     return ((uint64_t)handle.seed << 32) | handle.id;
 }
 
+// Whether a reader's view is still there and on the screen.
+_Bool encoreReaderIsShown(uint64_t reader) {
+    extern _Bool encoreGraphIsShown(const void *);
+    if (!pthread_main_np() || !resolve || !none || !graphFor || !contextOf) return 0;
+    const uint32_t attr = resolve((Weak){(uint32_t)reader, (uint32_t)(reader >> 32)});
+    CFTypeRef graph = attr && attr != *none ? graphFor(attr) : NULL;
+    return graph && encoreGraphIsShown(contextOf(graph));
+}
+
 void encoreRefreshReader(uint64_t reader) {
     if (!pthread_main_np() || !reader || !resolve || !none) return;
     uint32_t attr = resolve((Weak){(uint32_t)reader, (uint32_t)(reader >> 32)});
     refreshLog("refresh reader=%llu attr=%llx none=%llx", reader, attr, *none);
     if (attr && attr != *none) {
         typeLog(attr);
-        extern void encoreNudgeHostingViews(void);
+        extern void encoreNudgeHostingViews(const void *);
+        CFTypeRef graph = graphFor ? graphFor(attr) : NULL;
+        const void *context = graph && contextOf ? contextOf(graph) : NULL;
         extern _Bool encoreSignalForView(uint64_t);
         if (encoreSignalForView(reader)) {
             refreshLog("  signalled reader %llu%.0llu%.0llu", reader, 0, 0);
-            encoreNudgeHostingViews();
+            encoreNudgeHostingViews(context);
             return;
         }
         if (!invalidateValue || (attr & 3)) { refreshLog("  skipped attr&3 %llx%.0llu%.0llu", attr, 0, 0); return; }
         runBodyOnce(attr);
         invalidateValue(attr);
-        if (graphFor && needsUpdate) {
-           CFTypeRef graph=graphFor(attr);
+        if (needsUpdate) {
            refreshLog("  invalidated; graph=%llx%.0llu%.0llu", (uint64_t)(uintptr_t)graph, 0, 0);
            if (graph) needsUpdate(graph);
         }
-        encoreNudgeHostingViews();
+        encoreNudgeHostingViews(context);
     }
 }

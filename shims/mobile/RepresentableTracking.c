@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #define VIEW "$s7SwiftUI19UIViewRepresentable"
 #define CONTROLLER "$s7SwiftUI29UIViewControllerRepresentable"
@@ -50,6 +51,17 @@ bool encoreRepresentableSlots(bool controller, intptr_t *update, intptr_t *disma
     tracked[0] = controller ? encoreTrackedControllerUpdate : encoreTrackedViewUpdate;
     tracked[1] = controller ? encoreTrackedControllerDismantle : encoreTrackedViewDismantle;
     return true;
+}
+
+// Whether a type is the struct `name` of `module`, whatever its type parameters are. Asking Swift for the name of the type spells out the
+// parameters as well, and iOS 16 ends in a bad pointer at some that newer compilers make (Shop, issue 286).
+bool encoreIsStruct(const uintptr_t *type, const char *module, const char *name) {
+    if (type[0] != 0x200) return false;
+    const int32_t *descriptor = (const int32_t *)type[1];
+    if (strcmp((const char *)(descriptor + 2) + descriptor[2], name)) return false;
+    const char *parent = (const char *)(descriptor + 1) + (descriptor[1] & ~1);
+    descriptor = descriptor[1] & 1 ? *(const int32_t *const *)parent : (const int32_t *)parent;
+    return descriptor && !(descriptor[0] & 0x1f) && !strcmp((const char *)(descriptor + 2) + descriptor[2], module);
 }
 
 #ifdef ENCORE_IOS15

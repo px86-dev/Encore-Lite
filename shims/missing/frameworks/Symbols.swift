@@ -80,6 +80,31 @@ public struct DisappearSymbolEffect: SymbolEffect {
         SymbolEffectConfiguration(encoreKind: "disappear", encoreVariant: variant, encoreAngle: 0)
     }
 }
+
+// iOS 26 can draw a symbol one stroke at a time. Keep the layer and direction choices for equality,
+// but use the existing whole-image effects. Reversing the stroke order still hides the symbol.
+private enum DrawLayerBehavior: Hashable, Sendable { case byLayer, wholeSymbol, individually }
+
+public struct DrawOnSymbolEffect: SymbolEffect, IndefiniteSymbolEffect, TransitionSymbolEffect {
+    private var layerBehavior: DrawLayerBehavior?
+    public init() {}
+    public var byLayer: Self { var copy = self; copy.layerBehavior = .byLayer; return copy }
+    public var wholeSymbol: Self { var copy = self; copy.layerBehavior = .wholeSymbol; return copy }
+    public var individually: Self { var copy = self; copy.layerBehavior = .individually; return copy }
+    public var configuration: SymbolEffectConfiguration { AppearSymbolEffect().configuration }
+}
+public struct DrawOffSymbolEffect: SymbolEffect, IndefiniteSymbolEffect, TransitionSymbolEffect {
+    private var layerBehavior: DrawLayerBehavior?
+    private var isReversed: Bool?
+    public init() {}
+    public var byLayer: Self { var copy = self; copy.layerBehavior = .byLayer; return copy }
+    public var wholeSymbol: Self { var copy = self; copy.layerBehavior = .wholeSymbol; return copy }
+    public var individually: Self { var copy = self; copy.layerBehavior = .individually; return copy }
+    public var reversed: Self { var copy = self; copy.isReversed = true; return copy }
+    public var nonReversed: Self { var copy = self; copy.isReversed = false; return copy }
+    public var configuration: SymbolEffectConfiguration { DisappearSymbolEffect().configuration }
+}
+
 public struct ReplaceSymbolEffect: SymbolEffect {
     var variant = ""
     public init() {}

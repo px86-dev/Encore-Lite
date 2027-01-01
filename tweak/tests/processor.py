@@ -145,7 +145,7 @@ FIT = '''#include "processor.h"
 #include <iterator>
 int main(int, char **v) {
     std::ifstream in(v[1], std::ios::binary); Bytes d((std::istreambuf_iterator<char>(in)), {});
-    const int has = atoi(v[3]); Fitted f = encore_fit_processor(d, {(has & 1) != 0, (has & 2) != 0, (has & 4) != 0, (has & 8) != 0});
+    const int has = atoi(v[3]); Fitted f = encore_fit_processor(d, {(has & 1) != 0, (has & 2) != 0, (has & 4) != 0, (has & 8) != 0, (has & 16) == 0});
     printf("%zu %zu", f.replaced, f.left);
     std::ofstream(v[2], std::ios::binary).write((const char *)d.data(), (std::streamsize)d.size());
 }'''
@@ -199,6 +199,16 @@ def main():
             done = subprocess.run([str(x) for x in (work / 'run', work / 'before', work / 'after', len(code), *words)], capture_output=True, text=True)
             assert done.returncode == 0, (name, done.returncode, done.stdout[-600:], [code[int(m)] for m in re.findall(r't(\d+) ', done.stdout)][:20])
             print(name, len(code), 'instructions,', done.stdout.strip())
+            # As for an A12: in the free space of __TEXT, without a segment more. With little space the rest is left as it was.
+            for pad, all_fit in ((0x40000, True), (0x1000, False)):
+                run('clang', '-target', 'arm64-apple-macosx12.0', '-march=armv8.5-a+lse+crc+rcpc', '-dynamiclib', '-Wl,-headerpad,%#x' % pad, *more, work / 'code.s', '-o', work / 'before')
+                replaced, left = map(int, run(work / 'fit', work / 'before', work / 'after', 16).split())
+                assert replaced + left == len(code) and replaced and (left == 0) == all_fit, (pad, replaced, left)
+                assert '__ENCORE' not in run('otool', '-l', work / 'after') and (work / 'after').stat().st_size == (work / 'before').stat().st_size
+                run('codesign', '-f', '-s', '-', work / 'after')
+                done = subprocess.run([str(x) for x in (work / 'run', work / 'before', work / 'after', len(code), *words)], capture_output=True, text=True)
+                assert done.returncode == 0, (name, pad, done.returncode, done.stdout[-600:])
+                print(name, 'inside __TEXT:', replaced, 'replaced,', left, 'left,', done.stdout.strip())
         # The same with more than 128 MB in between, and calls that do not come back on the way.
         far = '.text\n.p2align 2\n_gap: .space %d\n' % (60 << 20)
         ends = ''.join('.globl _never%d\n.p2align 2\n_never%d: bl _abort\n brk #1\n' % (i, i) for i in range(2 * 40))

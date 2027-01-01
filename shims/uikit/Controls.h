@@ -1,6 +1,7 @@
 #pragma once
 // Compiled only into the guarded plug-in. Keep Objective-C retain conventions
 // for the factory methods (+0) and timing parameters' init methods (+1).
+#include "../common/PrimaryAction.h"
 #import <UIKit/UIKit.h>
 #include "Traits.h"
 
@@ -8,10 +9,6 @@ static void showIndicators(UIScrollView *view, SEL cmd, void (^changes)(void)) {
     CGPoint before = view.contentOffset;
     changes();
     if (!CGPointEqualToPoint(before, view.contentOffset)) [view flashScrollIndicators];
-}
-
-static void primaryAction(UIControl *control, SEL cmd) {
-    if (control.enabled) [control sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
 }
 
 static BOOL prefersRTFD(NSAttributedString *string, SEL cmd, NSRange range) {
@@ -84,7 +81,7 @@ static void install_controls(void) {
                 (IMP)updateOrientations, "v@:");
     add_missing(objc_getClass("UIScrollView"), "withScrollIndicatorsShownForContentOffsetChanges:",
                 (IMP)showIndicators, "v@:@?");
-    add_missing(objc_getClass("UIControl"), "performPrimaryAction", (IMP)primaryAction, "v@:");
+    add_missing(objc_getClass("UIControl"), "performPrimaryAction", (IMP)encorePerformPrimaryAction, "v@:");
     add_missing(objc_getClass("NSAttributedString"), "prefersRTFDInRange:", (IMP)prefersRTFD,
                 "B@:{_NSRange=QQ}");
     add_missing(objc_getClass("UITextField"), "caretTransformForPosition:", (IMP)caretTransform,

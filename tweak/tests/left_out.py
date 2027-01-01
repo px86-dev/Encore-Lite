@@ -70,12 +70,14 @@ def test(work):
 
 
 def test_names(work):
-    """Reading newer type names without a function hook (tests/mobile/OverrideSlot.c)."""
+    """Reading newer type names: without a function hook (OverrideSlot.c), where the function has no name (HiddenLookup.c), and iOS 15's plain
+    types for protocols (ExistentialNames.c)."""
     swift = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip() + '/usr/lib/swift'
-    subprocess.run(['clang', '-w', '-O1', '-I', ROOT / 'shims/common', ROOT / 'tests/mobile/OverrideSlot.c', '-L', swift, '-lswiftCore',
-                    '-framework', 'Foundation', '-lobjc', '-o', work / 'slot'], check=True)
-    result = subprocess.run([work / 'slot'], capture_output=True, text=True)
-    assert not result.returncode, result.stdout
+    for name in ('OverrideSlot', 'HiddenLookup', 'ExistentialNames'):
+        subprocess.run(['clang', '-w', '-O1', '-I', ROOT / 'shims/common', ROOT / 'tests/mobile' / (name + '.c'), '-L', swift, '-lswiftCore',
+                        '-framework', 'Foundation', '-lobjc', '-o', work / name], check=True)
+        result = subprocess.run([work / name], capture_output=True, text=True)
+        assert not result.returncode, result.stdout
 
 
 if __name__ == '__main__':

@@ -105,6 +105,19 @@ static void hookInstaller(void) {
             return allow(((BOOL (*)(id, SEL, Error))old)(self, s, error), self, nil, error);
         });
     }
+    {   // iOS 15 wants a class or a storyboard named by every extension, also by those of the watch app inside, which stay on this phone unused.
+        // Widgets for the watch have neither, so Muse was refused as a whole (issues 218 and 220).
+        SEL s = sel_registerName("_validateNSExtensionWithOverlaidDictionary:error:"), place = sel_registerName("bundleURL");
+        __block IMP old = NULL;
+        old = hook(objc_getClass("MIPluginKitPluginBundle"), sel_getName(s), ^BOOL(id self, id dictionary, Error error) {
+            NSError *why = nil;
+            if (((BOOL (*)(id, SEL, id, Error))old)(self, s, dictionary, &why)) return YES;
+            if (error) *error = why;
+            if (why.code != 42 || ![why.domain isEqual:@"MIInstallerErrorDomain"] || ![self respondsToSelector:place]) return NO;
+            NSArray *parts = [((NSURL *(*)(id, SEL))objc_msgSend)(self, place) pathComponents];
+            return [parts containsObject:@"com.apple.WatchPlaceholder"] || [parts containsObject:@"Watch"] ? allow(NO, self, nil, error) : NO;
+        });
+    }
     {   // An extension whose identifier "is already installed" as an app. The system asks for a data folder of that name, and a program of the
         // extension that was once started by itself leaves one behind: then the app could not be installed again (ChatGPT, issue 5). Only an
         // app that is really there counts.

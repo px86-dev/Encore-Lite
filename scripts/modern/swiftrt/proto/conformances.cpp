@@ -6,7 +6,11 @@
 // once, so that the common answer, no, needs no walk, and neither does the common yes.
 //
 // Whatever the index cannot settle goes to the runtime: imported C types (each image has a descriptor of its own),
-// conformances of Objective-C classes, conditional ones, and pairs that more than one record speaks of.
+// conformances of Objective-C classes, conditional ones with unusual conditions, and pairs that more than one record speaks of.
+//
+// SwiftUI asks for each field of each new view whether it is a DynamicProperty. ChatGPT has fields of type `any P` in most of its views and
+// hundreds of types like Tagged<UserID, String>, which are Hashable if String is. As long as those went to the runtime, each cost a walk on
+// the main thread (1 to 2 ms on an iPhone X) the first time a screen or menu came up.
 #include "../../../../shims/common/ElleKit.h"
 #include <atomic>
 #include <cstdint>
@@ -16,6 +20,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
+#include <objc/runtime.h>
 #include <os/lock.h>
 
 namespace {
@@ -47,13 +52,23 @@ const uint32_t *descriptorOf(const Conformance *record) {
   return place ? *place : nullptr;
 }
 
+/// The class of a record of an Objective-C class: by name, or through a pointer, which is null for a class this system lacks.
+const void *classOf(const Conformance *record) {
+  if (typeKind(record) == 2) { auto name = direct<char>(&record->type); return name ? (const void *)objc_lookUpClass(name) : nullptr; }
+  auto place = direct<const void *>(&record->type);
+  return place ? *place : nullptr;
+}
+
 /// The records of some images, eight bytes for each. Never changes once it is in the list.
 struct Segment {
   static constexpr uint32_t several = 1u << 31;
   struct Entry { uint32_t tag, record; };       // record: 1 + its number, with `several` if there is another for the same pair; 0 is free
   struct Special { const void *protocol; uint8_t what; };                      // 1: Objective-C classes, 2: imported C types
+  struct ClassRecord { uint32_t record, next; };                               // the number of a record of an Objective-C class; next: 1 + a place, 0 ends
   Entry *entries = nullptr;
   Special *specials = nullptr;
+  uint32_t *firstClass = nullptr;                                              // for each of `specials`, 1 + a place in classRecords
+  ClassRecord *classRecords = nullptr;
   Records *images = nullptr;
   uint32_t mask = 0, specialMask = 0, imageCount = 0;
   Segment *next = nullptr;
@@ -78,10 +93,15 @@ struct Segment {
     }
     return 0;
   }
-  uint8_t special(const void *protocol) const {
-    for (uint32_t i = (uint32_t)mix(protocol, nullptr) & specialMask; specials[i].protocol; i = (i + 1) & specialMask)
-      if (specials[i].protocol == protocol) return specials[i].what;
-    return 0;
+  /// Whether a record says that one of these Objective-C classes conforms.
+  template <typename Test> bool anyClass(const void *protocol, Test test) const {
+    for (uint32_t i = (uint32_t)mix(protocol, nullptr) & specialMask; specials[i].protocol; i = (i + 1) & specialMask) {
+      if (specials[i].protocol != protocol) continue;
+      for (uint32_t k = firstClass[i]; k; k = classRecords[k - 1].next)
+        if (test(classOf(record(classRecords[k - 1].record)))) return true;
+      return false;
+    }
+    return false;
   }
 };
 
@@ -125,9 +145,12 @@ Segment *build(const Records *images, uint32_t count) {
     segment->entries[i] = {(uint32_t)(hash >> 32), number + 1};
   });
   size = capacity(odd);
+  segment->firstClass = (uint32_t *)calloc(size, sizeof(uint32_t));
+  segment->classRecords = (Segment::ClassRecord *)malloc((odd + 1) * sizeof(Segment::ClassRecord));
+  uint32_t classCount = 0;
   segment->specials = (Segment::Special *)calloc(size, sizeof(Segment::Special));
   segment->specialMask = size - 1;
-  each([&](const Conformance *record, const void *protocol, uint32_t) {
+  each([&](const Conformance *record, const void *protocol, uint32_t number) {
     auto type = descriptorOf(record);
     uint8_t what = !type ? (typeKind(record) > 1 ? 1 : 0) : isUnique(type) ? 0 : 2;
     if (!what) return;
@@ -135,6 +158,10 @@ Segment *build(const Records *images, uint32_t count) {
     while (segment->specials[i].protocol && segment->specials[i].protocol != protocol) i = (i + 1) & segment->specialMask;
     segment->specials[i].protocol = protocol;
     segment->specials[i].what |= what;
+    if (what == 1) {
+      segment->classRecords[classCount] = {number, segment->firstClass[i]};
+      segment->firstClass[i] = ++classCount;
+    }
   });
   return segment;
 }
@@ -177,9 +204,61 @@ const Segment *index() {
   return segments.load(std::memory_order_acquire);
 }
 
+const void *(*getWitnessTable)(const void *conformance, const void *type, const void *const *arguments);
+const void *errorProtocol;                                       // `any Error` is an Error itself; no other existential conforms to anything
+const void *(*conformsTo)(const void *type, const void *protocol);
+using TypeByName = __attribute__((swiftcall)) const void *(*)(const char *name, size_t length, const void *context, const void *const *arguments);
+TypeByName typeByName;
+
+size_t nameLength(const char *name) {
+  size_t i = 0;
+  for (; name[i]; i++) {
+    if (name[i] >= 0x01 && name[i] <= 0x17) i += 4;              // a relative reference
+    else if (name[i] >= 0x18 && name[i] <= 0x1f) i += 8;
+  }
+  return i;
+}
+
+/// A conditional conformance of a struct or enum. -1: not settled here, 0: a condition is not met, 1: `table` is it.
+/// The conditions are those of ProtocolConformanceDescriptor::getWitnessTable; only `T: P` and `T: AnyObject` are looked at.
+int conditional(const Conformance *record, const void *type, const uint32_t *descriptor, const void *&table) {
+  if (!(descriptor[0] & 0x80)) return -1;                        // not generic?
+  auto generic = (const uint16_t *)(descriptor + 9);             // after the seven words of a struct or enum, the instantiation cache and pattern
+  if (generic[3] & 1) return -1;                                 // type packs
+  auto arguments = (const void *const *)type + 2;
+  auto next = (const int32_t *)(record + 1);
+  if (record->flags >> 6 & 1) next++;                            // the module of a retroactive conformance
+  const uint32_t count = record->flags >> 8 & 0xff;
+  if (record->flags >> 24 & 0xff) return -1;                     // conditions on packs
+  const void *tables[16];
+  uint32_t found = 0;
+  for (uint32_t i = 0; i < count; i++, next += 3) {
+    const uint32_t flags = (uint32_t)next[0], kind = flags & 0x1f;
+    if (flags & ~0x9fu || (kind != 0 && kind != 0x1f)) return -1;
+    auto name = direct<char>(&next[1]);
+    const void *subject = name ? typeByName(name, nameLength(name), descriptor, arguments) : nullptr;
+    if (!subject || (uintptr_t)subject & 1) return -1;
+    if (kind == 0x1f) {
+      const uintptr_t is = *(const uintptr_t *)subject;
+      if (next[2] || !(is > 0x7ff || is == 0 || is == 0x305)) return -1;
+      continue;
+    }
+    if (next[2] & 2) return -1;                                  // an Objective-C protocol
+    auto place = (const char *)&next[2] + (next[2] & ~3);
+    const void *protocol = next[2] & 1 ? *(const void *const *)place : place;
+    if (!protocol) return -1;
+    const void *witness = conformsTo(subject, protocol);
+    if (!witness) return 0;
+    if (!(flags & 0x80)) continue;                               // needs no table
+    if (found == sizeof tables / sizeof *tables) return -1;
+    tables[found++] = witness;
+  }
+  table = getWitnessTable(record, type, tables);
+  return table ? 1 : -1;
+}
+
 struct DyldResult { uintptr_t kind; const void *value; };       // 0 a descriptor, 1 a witness table, 2 not found, 3 surely not
 DyldResult (*findWithDyld)(const void *protocol, const void *objcClass, const void *descriptor);
-const void *(*getWitnessTable)(const void *conformance, const void *type, const void *const *arguments);
 
 } // namespace
 
@@ -209,12 +288,20 @@ extern "C" __attribute__((visibility("hidden"))) bool encore_fast_conformance(co
   } else if (kind == 0x301 || kind == 0x302 || kind == 0x304 || kind == 0x306) {
     *answer = nullptr;                                           // tuples, functions, metatypes: no record speaks of them
     return true;
+  } else if ((kind == 0x303 || kind == 0x307) && errorProtocol &&
+             (protocol != errorProtocol || (kind == 0x303 && (((const uint32_t *)type)[2] >> 24 & 0x3f) != 1))) {
+    *answer = nullptr;                                           // `any P`; the flags of `any Error` name it as a special one
+    return true;
   } else {
-    return false;                                                // imported and built-in types, and `any Error`, which is an Error itself
+    return false;                                                // imported and built-in types
   }
 
   auto first = index();
-  if (isClass) for (auto s = first; s; s = s->next) if (s->special(protocol) & 1) return false;
+  auto ofThisClass = [&](const void *cls) {
+    for (int i = 0; cls && i < count; i++) if (steps[i].objcClass == cls) return true;
+    return false;
+  };
+  if (isClass) for (auto s = first; s; s = s->next) if (s->anyClass(protocol, ofThisClass)) return false;
   for (int i = 0; i < count; i++) {
     auto found = findWithDyld(protocol, steps[i].objcClass, steps[i].descriptor);
     switch ((uint32_t)found.kind) {
@@ -235,7 +322,13 @@ extern "C" __attribute__((visibility("hidden"))) bool encore_fast_conformance(co
     }
     if (!hit) continue;
     // A superclass's conformance goes with the superclass's metadata; leave that to the runtime.
-    if (i || isConditional(hit)) return false;
+    if (i) return false;
+    if (isConditional(hit)) {
+      const void *table = nullptr;
+      int settled = isClass ? -1 : conditional(hit, type, steps[i].descriptor, table);
+      *answer = table;
+      return settled >= 0;
+    }
     *answer = getWitnessTable(hit, type, nullptr);
     return true;
   }
@@ -246,6 +339,10 @@ extern "C" __attribute__((visibility("hidden"))) bool encore_fast_conformance(co
 __attribute__((constructor)) static void encore_index_conformances() {
   auto core = dlopen("/usr/lib/swift/libswiftCore.dylib", RTLD_LAZY | RTLD_NOLOAD);
   getWitnessTable = core ? (decltype(getWitnessTable))dlsym(core, "swift_getWitnessTable") : nullptr;
+  errorProtocol = core ? dlsym(core, "$ss5ErrorMp") : nullptr;
+  conformsTo = core ? (decltype(conformsTo))dlsym(core, "swift_conformsToProtocol") : nullptr;
+  typeByName = core ? (TypeByName)dlsym(core, "swift_getTypeByMangledNameInContext") : nullptr;
+  if (!conformsTo || !typeByName) return;
   auto find = (decltype(findWithDyld))dlsym(RTLD_DEFAULT, "_dyld_find_protocol_conformance");
   auto hook = encoreHookFunction();
   auto target = core ? dlsym(core, "swift_registerProtocolConformances") : nullptr;

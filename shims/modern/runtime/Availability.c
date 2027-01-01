@@ -195,9 +195,44 @@ static bool in_section(uintptr_t address) {
     return creates && expanded;
 }
 #undef CREATE
+
+// Whether `address` is in code that chooses between SwiftUI's types of iOS 26 for tag(_:) and task(name:) and those before. In a program built for iOS 26
+// the choice is compiled away where such a view is made, but the function that tells its type asks all the same. Told the truth, it named the older type, with
+// another layout, for a value of the newer one: AFM Sandbox ended, and tabs and pickers read their tags from the wrong place. The library has the newer ones.
+extern const char tagType __asm__("_$s7SwiftUI24_TagTraitWritingModifierVMa"), taskType __asm__("_$s7SwiftUI14_TaskModifier2VMa"), taskValueType __asm__("_$s7SwiftUI19_TaskValueModifier2VMa");
+static bool in_newer_type(uintptr_t address) {
+    enum { FAR = 1024 };
+    image_ranges r;
+    if ((address & 3) || !ranges_of(address, &r)) return false;
+    const uint32_t *first = (const uint32_t *)r.code, *last = (const uint32_t *)r.codeEnd, *at = (const uint32_t *)address, *from = at;
+    while (from > first && at - from < FAR && !(begins(*from) && leaves(from[-1]))) from--;
+    for (const uint32_t *p = from; p < last && p - at < FAR && !(p > at && begins(*p) && leaves(p[-1])); p++) {
+        if (!calls(*p)) continue;
+        const uint32_t *stub = called(p);
+        if (!in_text(&r, (uintptr_t)stub) || (stub[0] & 0x9F00001F) != 0x90000010 || (stub[1] & 0xFFC003FF) != 0xF9400210) continue;
+        const uintptr_t slot = page_of(stub[0], (uintptr_t)stub) + ((stub[1] >> 10 & 0xFFF) << 3);
+        if (!in_data(&r, slot, 8)) continue;
+        const void *function = *(const void *const *)slot;
+        if (function == &tagType || function == &taskType || function == &taskValueType) return true;
+    }
+    return false;
+}
 #else
 static bool in_section(uintptr_t address) { (void)address; return false; }
+static bool in_newer_type(uintptr_t address) { (void)address; return false; }
 #endif
+
+// The iOS version that the program with this address was built for. The patcher leaves it in the file.
+static uint32_t built_for(uintptr_t address) {
+    Dl_info info;
+    if (!dladdr((const void *)address, &info) || !info.dli_fbase) return 0;
+    const struct mach_header_64 *h = info.dli_fbase;
+    if (h->magic != MH_MAGIC_64) return 0;
+    const struct load_command *at = (const void *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++, at = (const void *)((const char *)at + at->cmdsize))
+        if (at->cmd == LC_BUILD_VERSION) return ((const struct build_version_command *)at)->minos;
+    return 0;
+}
 
 // Unoptimized Swift asks through a function that only passes the question on. Then it is its caller that matters.
 static bool passes_on(uintptr_t address) {
@@ -214,19 +249,33 @@ __attribute__((used)) static bool perception_check(uint32_t count, encore_build_
     if (_availability_version_check(count, versions)) return true;
     static dispatch_once_t once;
     dispatch_once_f(&once, NULL, read_minimum);
-    if (count != 1 || versions[0].platform != PLATFORM_IOS || versions[0].version >> 16 != 17 || versions[0].version > minimum) return false;
+    if (count != 1 || versions[0].platform != PLATFORM_IOS) return false;
+    const uint32_t version = versions[0].version, major = version >> 16;
+    if (major < 26 && (major != 17 || version > minimum)) return false;
     uintptr_t caller = caller_of(ra, sp);
     if (caller && fp && !((uintptr_t)fp & 7) && passes_on(caller)) caller = fp[1];         // the function asked keeps the frame pointer as it is
-    static _Atomic uintptr_t known[256];                                // return address, and the answer in its lowest bit
-    _Atomic uintptr_t *entry = &known[((caller ^ ra) >> 2) % 256];
-    const uintptr_t key = caller ? caller : ra, seen = atomic_load_explicit(entry, memory_order_relaxed);
+    static _Atomic uintptr_t known[256];                                // who asked for what, and the answer in its lowest bit
+    const uintptr_t key = ((caller ? caller : ra) * 31 + ra * 7 + version) << 1;
+    _Atomic uintptr_t *entry = &known[((caller ^ ra) >> 2 ^ version >> 8) % 256];
+    const uintptr_t seen = atomic_load_explicit(entry, memory_order_relaxed);
     if ((seen & ~(uintptr_t)1) == key) return seen & 1;
-    bool yes = in_perception(ra) || (caller && in_perception(caller));
-    if (!yes && versions[0].version == 0x110000) yes = in_introspect(ra) || (caller && (in_introspect(caller) || in_section(caller)));
+    bool yes = false;
+    if (major >= 26) yes = version <= built_for(ra) && (in_newer_type(ra) || (caller && in_newer_type(caller)));
+    else yes = in_perception(ra) || (caller && in_perception(caller));
+    if (!yes && version == 0x110000) yes = in_introspect(ra) || (caller && (in_introspect(caller) || in_section(caller)));
     atomic_store_explicit(entry, key | yes, memory_order_relaxed);
     return yes;
 }
 __attribute__((naked, visibility("default"), used))
 bool encore_perception_check(uint32_t count, encore_build_version versions[]) {
     __asm__("mov x2, sp\n\tmov x3, x30\n\tmov x4, x29\n\tb _perception_check");
+}
+// clang's own question, from a program that leaves the function for it to iOS. The one who asks is the caller itself here.
+__attribute__((used)) static int32_t platform_at_least(uint32_t platform, uint32_t major, uint32_t minor, uint32_t patch, uintptr_t sp, uintptr_t ra, const uintptr_t *fp) {
+    encore_build_version version = {platform, major << 16 | (minor & 0xff) << 8 | (patch & 0xff)};
+    return perception_check(1, &version, sp, ra, fp);
+}
+__attribute__((naked, visibility("default"), used))
+int32_t encore_platform_at_least(uint32_t platform, uint32_t major, uint32_t minor, uint32_t patch) {
+    __asm__("mov x4, sp\n\tmov x5, x30\n\tmov x6, x29\n\tb _platform_at_least");
 }

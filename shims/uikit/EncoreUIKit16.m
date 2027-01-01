@@ -6,6 +6,7 @@
 #include "Eligibility.h"
 #include "Controls.h"
 #include "../common/RequiredVersion.h"
+#include "../mobile/KernelGuards.h"
 
 _Bool encore_scroll_animating(id object, SEL selector) {
     UIScrollView *view = object;
@@ -60,6 +61,7 @@ static void activate(void) {
         const char *type = stringValue(bundle.infoDictionary[@"CFBundlePackageType"]);
         const char *minimum = stringValue(encoreRequiredVersion(bundle.infoDictionary));
         if (!encore_eligible(host, identifier, type, minimum)) return;
+        encore_allow_kernel_mistakes();           // here before the app's own libraries start: Netflix's makes such a mistake as it loads
         install_ui_traits();
         install_controls();
         add_missing(objc_getMetaClass("UIView"),

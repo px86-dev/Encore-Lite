@@ -71,7 +71,10 @@ extension UIHostingConfiguration where Background == EmptyView {
         var responder: UIResponder? = next
         while let current = responder, !(current is UIViewController) { responder = current.next }
         if window == nil { host.willMove(toParent: nil); host.removeFromParent() }
-        else if let parent = responder as? UIViewController, host.parent !== parent { parent.addChild(host); host.didMove(toParent: parent) }
+        // In a bar the nearest one is the navigation controller, and for that a child is the next page: Perplexity's home was gone, with the title in its place.
+        // The controller then goes without a parent, which UIKit allows.
+        else if let parent = responder as? UIViewController, host.parent !== parent, !(parent is UINavigationController), !(parent is UITabBarController),
+                !(parent is UISplitViewController), !(parent is UIPageViewController) { parent.addChild(host); host.didMove(toParent: parent) }
     }
     // The size the content wants by itself, or for a width. What takes any height (a color, a spacer) has the height it wants by itself.
     private func wanted(_ width: CGFloat?) -> CGSize {
@@ -121,12 +124,24 @@ extension UIHostingConfiguration where Background == EmptyView {
         defer { window.isHidden = true; window.rootViewController = nil }
         return body(size, host.view)
     }
+    private func hasFilters(_ layer: CALayer) -> Bool {
+        layer.filters?.isEmpty == false || layer.backgroundFilters?.isEmpty == false || layer.compositingFilter != nil || layer.sublayers?.contains(where: hasFilters) == true
+    }
+    private func isUpdating() -> Bool {
+        Thread.callStackReturnAddresses.contains {
+            var image = Dl_info()
+            return dladdr(UnsafeRawPointer(bitPattern: $0.uintValue), &image) != 0 && strstr(image.dli_fname, "/AttributeGraph") != nil
+        }
+    }
     public var uiImage: UIImage? {
         draw { size, view in
             let format = UIGraphicsImageRendererFormat()
             (format.scale, format.opaque) = (scale, isOpaque)
             return UIGraphicsImageRenderer(size: size, format: format).image { context in
-                if !view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) { view.layer.render(in: context.cgContext) }
+                // drawHierarchy has everything on the screen laid out first. Asked for while a view is being updated, that updates it inside its own
+                // update, and Swift ends the app (ChatGPT after signing in, issue 260). The layers alone lack nothing but filters such as a blur.
+                if hasFilters(view.layer), !isUpdating(), view.drawHierarchy(in: view.bounds, afterScreenUpdates: true) { return }
+                view.layer.render(in: context.cgContext)
             }
         }
     }

@@ -10,6 +10,21 @@ import subprocess
 import tempfile
 import sys
 import build_local_compat as base
+import compat_symbols
+
+
+
+def read_through_slots(lib):
+    """shims/mobile/SystemGesture.c: Apple's descriptions are read from the __got. One the linker took from the code would stay the placeholder."""
+    slots = {int(line.split()[-1], 16) for line in subprocess.check_output(['xcrun', 'dyld_info', '-fixups', lib], text=True).splitlines()
+             if ' __got ' in line and ' rebase ' in line}
+    symbols = [line.split() for line in subprocess.check_output(['nm', '-gU', lib], text=True).splitlines()]
+    places = {parts[2]: int(parts[0], 16) for parts in symbols if len(parts) == 3}
+    for name in (n for names in compat_symbols.SYSTEM_NAMES.values() for n in names):
+        kept = name.decode().replace('7SwiftUI', '7ENCOREU', 1) + 'QOMQ'
+        if places.get(kept) not in slots:
+            raise ValueError(f'{kept} is not read through the __got')
+
 
 args = [a for a in sys.argv[1:] if a != '--ios15']
 ios15 = '--ios15' in sys.argv[1:]
@@ -32,7 +47,7 @@ with tempfile.TemporaryDirectory(dir=OUT) as tmp:
     required.update((base.SHIMS / 'mobile/ui-imports.txt').read_text().split())
     if not args:
         # RepresentableTracking.swift goes by this name; the diagnostics look for the view inside it.
-        data = lib.read_bytes().replace(b'ChatGPTMessageInput.MessageInputUITextViewRepresentable', b'')
+        data = lib.read_bytes().replace(b'MessageInputUITextViewRepresentable', b'')
         for marker in (b'EncoreApps unsupported', b'EncoreApps callback', b'EncoreViewTrace', b'LoginScaffold',
                        b'MessageInputUITextView', b'ChatCollectionViewCell', b'ELGraph ',
                        b'ELWindow ', b'ELScene ', b'ELAsset ', b'encoreNoteTrace'):
@@ -58,6 +73,7 @@ with tempfile.TemporaryDirectory(dir=OUT) as tmp:
             typeless.append(text)
     if typeless:
         raise ValueError('Functions without their result type: ' + '; '.join(typeless))
+    read_through_slots(lib)
     subprocess.run(['codesign', '--verify', '--strict', lib], check=True)
     print(sha256(lib.read_bytes()).hexdigest(), len(exports), 'exports')
     lib.replace(OUT / 'EncoreApps16.dylib')

@@ -5,8 +5,13 @@
 #import <UserNotifications/UserNotifications.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "AttachmentViews15.h"
+#import "HapticPattern15.h"
 #include <dlfcn.h>
 #include <pthread.h>
+#import "InitialFlowLayout15.h"
+#import "VisibleItems15.h"
+#import "InputReload15.h"
 
 static void add(const char *className, const char *selector, id block, const char *types, BOOL onClass) {
     Class cls = objc_getClass(className);
@@ -222,6 +227,39 @@ static void installSheets(void) {
 @end
 
 // ---- views, lists, text ----------------------------------------------------------------------------------------------------------
+// An app can bring the newer text engine in a text container (Gemini's answers, issue 220). iOS 15 has that engine, but its text view asks for
+// the older one's layout manager as it is made and ends the app, and stumbles again where that is answered. So the view gets a container of
+// the older engine over the same text. The app's own layout manager stays on that text too, and the view names it.
+static char newerLayout;
+static NSTextLayoutManager *newerManagerForView(UITextView *view) {
+    return objc_getAssociatedObject(view, &newerLayout);
+}
+
+static void olderTextEngine(void) {
+    SEL make = @selector(initWithFrame:textContainer:);
+    Method method = class_getInstanceMethod(UITextView.class, make);
+    if (!method) return;
+    // An initializer takes over the object it is sent to: the pointers keep ARC out of that. The classes are asked for by name, because on the
+    // Mac, where this is compiled, they are AppKit's.
+    __block void *(*old)(void *, SEL, CGRect, void *) = (void *(*)(void *, SEL, CGRect, void *))method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^void *(void *self, CGRect frame, __unsafe_unretained NSTextContainer *given) {
+        NSTextLayoutManager *newer = given.textLayoutManager;
+        if (!newer || given.layoutManager) return old(self, make, frame, (__bridge void *)given);
+        NSTextContentStorage *content = (NSTextContentStorage *)newer.textContentManager;
+        const BOOL shared = [content isKindOfClass:objc_getClass("NSTextContentStorage")];
+        NSTextStorage *text = shared ? content.textStorage : nil;
+        if (!text) { text = [objc_getClass("NSTextStorage") new]; if (shared) content.textStorage = text; }
+        NSTextContainer *older = [(NSTextContainer *)[objc_getClass("NSTextContainer") alloc] initWithSize:given.size];
+        older.lineFragmentPadding = given.lineFragmentPadding; older.maximumNumberOfLines = given.maximumNumberOfLines; older.lineBreakMode = given.lineBreakMode;
+        older.exclusionPaths = given.exclusionPaths; older.widthTracksTextView = given.widthTracksTextView; older.heightTracksTextView = given.heightTracksTextView;
+        NSLayoutManager *layout = [objc_getClass("NSLayoutManager") new];
+        [layout addTextContainer:older]; [text addLayoutManager:layout];
+        void *view = old(self, make, frame, (__bridge void *)older);
+        if (view) objc_setAssociatedObject((__bridge id)view, &newerLayout, newer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return view;
+    }));
+}
+
 static void installViews(void) {
     add("UIView", "anchorPoint", ^CGPoint(UIView *self) { return self.layer.anchorPoint; }, "{CGPoint=dd}@:", NO);
     add("UIView", "setAnchorPoint:", ^(UIView *self, CGPoint point) { self.layer.anchorPoint = point; }, "v@:{CGPoint=dd}", NO);
@@ -240,7 +278,9 @@ static void installViews(void) {
     }, "@@:@@q", YES);
     // UITextView: the newer text engine is asked for and got; there is no find bar.
     add("UITextView", "textViewUsingTextLayoutManager:", ^id(Class self, BOOL newer) { return [[(Class)self alloc] initWithFrame:CGRectZero textContainer:nil]; }, "@@:B", YES);
-    add("UITextView", "textLayoutManager", ^id(id self) { return nil; }, "@@:", NO);
+    add("UITextView", "textLayoutManager", ^id(UITextView *self) { return newerManagerForView(self); }, "@@:", NO);
+    olderTextEngine();
+    installAttachmentViews15(newerManagerForView);
     add("UIImage", "animationRepeatCount", ^NSInteger(id self) { return 0; }, "q@:", NO);
 }
 
@@ -283,6 +323,7 @@ static void installDelegates(void) {
 
 // ---- other frameworks ------------------------------------------------------------------------------------------------------------
 static void installOthers(void) {
+    installHapticPatternURL(objc_getClass("CHHapticPattern"));
     add("UNUserNotificationCenter", "setBadgeCount:withCompletionHandler:", ^(id self, NSInteger count, void (^done)(NSError *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             Class app = objc_getClass("UIApplication");
@@ -372,8 +413,32 @@ static void installTransaction(void) {
     });
 }
 
+#import "ItemProviderTypes15.h"
+
+@protocol EncoreSheetEditorEvents <NSObject>
++ (void)observeSheetEditors;
++ (void)checkSheet:(UIViewController *)sheet;
+@end
+
+static Class<EncoreSheetEditorEvents> sheetObserver;
+__attribute__((visibility("hidden"))) void encoreSheetDidAttach(UIViewController *sheet) {
+    [sheetObserver checkSheet:sheet];
+}
+
 __attribute__((constructor)) static void installOlderMethods(void) {
+    installProviderTypes();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        Class observer = objc_lookUpClass("EncoreHostedInputObserver");
+        if ([observer respondsToSelector:@selector(observeSheetEditors)] &&
+            [observer respondsToSelector:@selector(checkSheet:)]) {
+            sheetObserver = observer;
+            [sheetObserver observeSheetEditors];
+        }
+    });
     dispatch_block_t install = ^{
+        installInitialFlowLayout(NSProcessInfo.processInfo.operatingSystemVersion);
+        installVisibleItems();
+        installInputReload(NSProcessInfo.processInfo.operatingSystemVersion);
         if (objc_getClass("UIView")) { installOrientation(); installBars(); installSheets(); installViews(); installDelegates(); }
         installOthers();
         installTransaction();

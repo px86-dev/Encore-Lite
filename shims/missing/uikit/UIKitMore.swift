@@ -178,3 +178,15 @@ extension UIBackgroundConfiguration {
     public static func listHeader() -> UIBackgroundConfiguration { .listPlainHeaderFooter() }
     public static func listFooter() -> UIBackgroundConfiguration { .listPlainHeaderFooter() }
 }
+
+// A command with a second line. As a stand-in it was nil in the menus of apps that link it without asking (Clubhouse).
+extension UICommand {
+    @_silgen_name("$sSo9UICommandC5UIKitE5title8subtitle5image13selectedImage6action12propertyList10alternates20discoverabilityTitle10attributes5stateABSS_SSSgSo7UIImageCSgAQ10ObjectiveC8SelectorVypSgSaySo0A9AlternateCGANSo23UIMenuElementAttributesVSo0tU5StateVtcfC")
+    public class func encoreMake(title: String, subtitle: String?, image: UIImage?, selectedImage: UIImage?, action: Selector, propertyList: Any?, alternates: [UICommandAlternate],
+                                 discoverabilityTitle: String?, attributes: UIMenuElement.Attributes, state: UIMenuElement.State) -> UICommand {
+        let command = UICommand(title: title, image: state == .on ? selectedImage ?? image : image, action: action, propertyList: propertyList, alternates: alternates,
+                                discoverabilityTitle: discoverabilityTitle, attributes: attributes, state: state)
+        command.subtitle = subtitle
+        return command
+    }
+}

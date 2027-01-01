@@ -14,6 +14,7 @@ import io
 import lzma
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -96,14 +97,21 @@ def device_go(src, name, entitlements=None):
     return out
 
 
+def later_names():
+    """The names shims/older16 has for phones before iOS 16.4. Later ones have them, and use the system's."""
+    text = '\n'.join(p.read_text() for p in sorted((ROOT / 'shims/older16').rglob('*')) if p.suffix in ('.s', '.c', '.swift'))
+    return set(re.findall(r'^\s*\.globl\s+(\S+)', text, re.M)) | {'_' + n for n in re.findall(r'_silgen_name\("([^"]+)"\)', text)}
+
+
 def own_versions():
     """Names EncoreApps16 implements itself although an iOS 16 library has them, as 'library<TAB>name' lines.
 
     The phone reads exports from its real libraries, where rewrite_app.py goes by stubs that lack these. All of an app's
     binaries have to agree: with PHPickerFilter from the overlay in one and from EncoreApps16 in another, they are two types.
+    What iOS 16.1 to 16.4 added stays out: with it here, an app on 16.4 was given our MusicLibrary.Error while MusicKit threw its own.
     """
     cache = dsc.Cache(str(build_ios16_tbds.CACHE))
-    own = rewrite_app.load_exports(ROOT / 'build/mobile/EncoreApps16.dylib')
+    own = rewrite_app.load_exports(ROOT / 'build/mobile/EncoreApps16.dylib') - later_names()
     lines = []
     for path in sorted(cache.by_path):
         stub = rewrite_app.ios16_exports(path) if build_ios16_tbds.wanted(path) else None
@@ -125,7 +133,7 @@ def data_files():
 
 def host(jailbreak):
     """encore-patch for the tests on the Mac: as on a rootful jailbreak, and as on a rootless one (1)."""
-    run('clang++', '-std=c++17', '-fobjc-arc', '-DENCORE_JAILBREAK=%d' % jailbreak, *PATCHER, *FLAGS, '-o', OUT / 'host' / ('encore-patch' + '-rootless' * jailbreak))
+    run('clang++', '-std=c++17', '-fobjc-arc', '-DENCORE_JAILBREAK=%d' % jailbreak, '-lsqlite3', *PATCHER, *FLAGS, '-o', OUT / 'host' / ('encore-patch' + '-rootless' * jailbreak))
 
 
 def side_by_side(library):
@@ -273,7 +281,7 @@ def main():
         for architecture, (number, root, _embeds, _system) in JAILBREAKS.items():
             minimum, kit = 0x0f0000, ('-framework', 'UIKit')
             built[architecture] = (
-                pool.submit(device, PATCHER, architecture + '/encore-patch', '-std=c++17', '-DENCORE_JAILBREAK=%d' % number,
+                pool.submit(device, PATCHER, architecture + '/encore-patch', '-std=c++17', '-DENCORE_JAILBREAK=%d' % number, '-lsqlite3',
                             entitlements=HERE / 'patcher/entitlements.plist', minimum=minimum),
                 *(pool.submit(device, [HERE / folder / (name + '.m')], '%s/%s.dylib' % (architecture, name), '-dynamiclib', '-install_name',
                               '%s/%s%s.dylib' % (root, TWEAKS, name), *more, architectures=('arm64', 'arm64e'), minimum=minimum)

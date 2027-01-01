@@ -96,3 +96,6 @@ _$sScf7enqueueyys11ExecutorJobVnFTq = 0
 // method SerialExecutor.isSameExclusiveExecutionContext(other:)
 .globl _$sScf31isSameExclusiveExecutionContext5otherSbx_tFTq
 _$sScf31isSameExclusiveExecutionContext5otherSbx_tFTq = 0
+// method SerialExecutor.isIsolatingCurrentContext()
+.globl _$sScf25isIsolatingCurrentContextSbSgyFTq
+_$sScf25isIsolatingCurrentContextSbSgyFTq = 0

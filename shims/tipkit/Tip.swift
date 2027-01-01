@@ -306,16 +306,21 @@ private struct TipPresentation<T: Tip>: ViewModifier {
     let tip: T?
     let edge: Edge
     let action: (Tips.Action) -> Void
+    let told: Binding<Bool>?                // who wants to know whether it is shown (iOS 26), and can close it
     private var presentedState = SwiftUI.State(initialValue: false)
-    init(tip: T?, edge: Edge, action: @escaping (Tips.Action) -> Void) {
-        (self.tip, self.edge, self.action) = (tip, edge, action)
+    init(tip: T?, edge: Edge, told: Binding<Bool>? = nil, action: @escaping (Tips.Action) -> Void) {
+        (self.tip, self.edge, self.told, self.action) = (tip, edge, told, action)
     }
     private var presented: Bool {
         get { presentedState.wrappedValue }
-        nonmutating set { presentedState.wrappedValue = newValue }
+        nonmutating set {
+            presentedState.wrappedValue = newValue
+            if let told, told.wrappedValue != newValue { told.wrappedValue = newValue }
+        }
     }
     func body(content: Content) -> some View {
-        content.background(Color.clear.onAppear { presented = tip?.shouldDisplay ?? false }.id(tip?.id))
+        content.onChange(of: told?.wrappedValue) { if $0 == false, presented { presented = false } }
+            .background(Color.clear.onAppear { presented = tip?.shouldDisplay ?? false }.id(tip?.id))
             .background(TipAnchor(tip: presented ? tip : nil, action: action) { presented = false })
             .onReceive(NotificationCenter.default.publisher(for: Store.changed)) { _ in
                 presented = tip.map { presented ? $0.valid : $0.shouldDisplay } ?? false
@@ -372,6 +377,14 @@ extension View {
     }
     public func popoverTip(_ tip: (any Tip)?, arrowEdge: Edge? = nil, action: @escaping (Tips.Action) -> Void = { _ in }) -> some View {
         modifier(TipPresentation(tip: AnyTip(optional: tip), edge: arrowEdge ?? .top, action: action))
+    }
+    public func popoverTip(_ tip: (any Tip)?, isPresented: Binding<Bool>? = nil, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdge: Edge? = nil,
+                           action: @escaping (Tips.Action) -> Void = { _ in }) -> some View {
+        modifier(TipPresentation(tip: AnyTip(optional: tip), edge: arrowEdge ?? .top, told: isPresented, action: action))
+    }
+    public func popoverTip(_ tip: (any Tip)?, isPresented: Binding<Bool>? = nil, attachmentAnchor: PopoverAttachmentAnchor = .rect(.bounds), arrowEdges: Edge.Set,
+                           action: @escaping (Tips.Action) -> Void = { _ in }) -> some View {
+        modifier(TipPresentation(tip: AnyTip(optional: tip), edge: .top, told: isPresented, action: action))
     }
     public func popoverTip<T: Tip>(_ tip: T, arrowEdge: Edge = .top,
                                   action: @escaping (Tips.Action) -> Void = { _ in }) -> some View {

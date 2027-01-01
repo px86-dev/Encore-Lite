@@ -36,15 +36,6 @@ public func stopScrolling(_ scroll: UIScrollView, _ command: Selector) {
     if scroll.isZooming { scroll.setZoomScale(scroll.zoomScale, animated: false) }
 }
 
-// UITextView on iOS 16 owns its selection UI. Native interactions in its
-// array must always fail a cast to iOS 17's separate display interaction.
-@objc(UITextSelectionDisplayInteraction)
-public final class EncoreSelectionDisplayInteraction: NSObject, UIInteraction {
-    public private(set) weak var view: UIView?
-    public func willMove(to view: UIView?) {}
-    public func didMove(to view: UIView?) { self.view = view }
-}
-
 #if !ENCORE_MODERN  // the EncoreModern UIKit seam defines frame(in:)
 extension UIPopoverPresentationControllerSourceItem {
     @MainActor

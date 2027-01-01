@@ -26,6 +26,7 @@
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
+#include <os/log.h>
 #include <pthread.h>
 #include <sched.h>
 #include <unistd.h>
@@ -177,21 +178,24 @@ pthread_mutex_t pageLock = PTHREAD_MUTEX_INITIALIZER;
 // kernel calls only, through pointers that are bound already.
 class OtherThreads {
   thread_act_array_t threads = nullptr;
-  mach_msg_type_number_t count = 0;
+  mach_msg_type_number_t count = 0, ended = 0;      // those that had ended already come first
   thread_t self = mach_thread_self();
 
 public:
   void pause(decltype(&thread_suspend) suspend) {
     if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) { threads = nullptr; count = 0; }
     for (mach_msg_type_number_t i = 0; i < count; i++)
-      if (threads[i] != self && suspend(threads[i]) != KERN_SUCCESS) threads[i] = self;     // it has ended: do not resume it
+      if (threads[i] != self && suspend(threads[i]) != KERN_SUCCESS) {
+        // Until 0.6.8 our own port took its place in the list and was given back twice, for which iOS can end the app (issue 297).
+        thread_t gone = threads[i]; threads[i] = threads[ended]; threads[ended++] = gone;
+      }
   }
   void resume(decltype(&thread_resume) resume) {
-    for (mach_msg_type_number_t i = 0; i < count; i++) if (threads[i] != self) resume(threads[i]);
+    for (mach_msg_type_number_t i = ended; i < count; i++) if (threads[i] != self) resume(threads[i]);
     for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
     if (threads) vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof *threads);
     mach_port_deallocate(mach_task_self(), self);
-    threads = nullptr; count = 0;
+    threads = nullptr; count = ended = 0;
   }
 };
 
@@ -302,6 +306,17 @@ void straightenConformance(const int32_t *descriptor) {
     bool number = (witnesses && i == 0) || (pattern && i == witnesses);
     moved[i] = number || !from[i] ? from[i] : from[i] + shift;
   }
+#ifdef ENCORE_IOS15
+  // The compiler leaves out the room for the runtime's own notes (GenericWitnessTable::PrivateData) in such a conformance: from iOS 16 on they are kept
+  // elsewhere. iOS 15 follows the empty reference (Claude's text field for a message, issue 301).
+  static char rooms[1024][NumGenericMetadataPrivateDataWords * sizeof(void *)] __attribute__((aligned(16)));
+  static size_t used;                     // under pageLock
+  if (pattern && !moved[witnesses + 2]) {
+    const intptr_t away = rooms[used] - (const char *)(to + witnesses + 2);
+    if (used < 1024 && away == (int32_t)away) { moved[witnesses + 2] = (int32_t)away; used++; }
+    else os_log_error(OS_LOG_DEFAULT, "encore: no room for the notes of a conformance at %p", descriptor);
+  }
+#endif
   if (count) writeImage(to, moved, count * sizeof(int32_t));
   free(moved);
   flags &= 0x00ffffff;
@@ -309,7 +324,7 @@ void straightenConformance(const int32_t *descriptor) {
 }
 
 // Every such conformance of the image a variadic type is in, when the first of its types is made.
-void straightenConformances(const TypeContextDescriptor *description) {
+void straightenConformances(const void *description) {
   static const void *done[256];
   static size_t count;
   Dl_info image;
@@ -556,6 +571,8 @@ const WitnessTable *(*originalGetWitnessTable)(const ProtocolConformanceDescript
 
 const WitnessTable *hookedGetWitnessTable(const ProtocolConformanceDescriptor *conformance, const Metadata *type,
                                           const void *const *arguments) {
+  // One that belongs to another image than the type, of which nothing has been put right yet.
+  if (((const uint32_t *)conformance)[3] >> 24) straightenConformances(conformance);
   if (arguments && conformance->getConditionalRequirements().size()) {
     const PackConformance *kept = __atomic_load_n(&packBucket(conformance), __ATOMIC_ACQUIRE);
     while (kept && kept->descriptor != (const int32_t *)conformance) kept = kept->next;

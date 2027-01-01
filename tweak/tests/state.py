@@ -194,6 +194,45 @@ def libraries(phone):
     assert [Path(p).parent.name for p in waits] == ['lacks'], waits
 
 
+def encrypted(program):
+    """Says that a program is encrypted, as the App Store's are. What is in it stays readable, the lists of names are in the App Store's too."""
+    d, at = bytearray(program.read_bytes()), 32
+    for _ in range(struct.unpack_from('<I', d, 16)[0]):
+        command, size = struct.unpack_from('<II', d, at)
+        if command == 0x2c:
+            struct.pack_into('<I', d, at + 16, 1)
+            program.write_bytes(d)
+            return
+        at += size
+    raise AssertionError('no LC_ENCRYPTION_INFO_64')
+
+
+def programs(phone):
+    """So is one whose program says that it runs on this iOS, and names a function that this one lacks (Linktree, issue 318). What was found is kept."""
+    phone.more = {'ENCORE_TEST_IOS': '16.7'}
+    stub = phone.root / 'System.tbd'
+    stub.write_text("--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n"
+                    "  - targets: [ arm64-ios ]\n    symbols: [ _encore_not_there, _getpid, dyld_stub_binder ]\n...\n")
+    lacks, weak = 'int encore_not_there(void); int main(void) { return encore_not_there(); }', 'int encore_not_there(void) __attribute__((weak_import)); int main(void) { return encore_not_there ? 1 : 0; }'
+    # name: source, the SDK it was made with, how it names functions. The older way looks a function up when it is called, so the app opens.
+    cases = {'lacks': (lacks, '99.0', '-fixup_chains'), 'has': ('int getpid(void); int main(void) { return getpid(); }', '99.0', '-fixup_chains'), 'weak': (weak, '99.0', '-fixup_chains'),
+             'old': (lacks, '15.0', '-fixup_chains'), 'lazy': (lacks, '99.0', '-no_fixup_chains')}
+    for name, (source, sdk, fixups) in cases.items():
+        path = phone.app(name, minimum='15.0')
+        (path.parent / 'main.c').write_text(source)
+        subprocess.run(['clang', '-target', 'arm64-apple-ios15.0', '-nostdlib', '-isysroot', '/', '-Wl,-platform_version,ios,15.0,' + sdk, '-Wl,' + fixups, path.parent / 'main.c', stub, '-o', path / 'App'],
+                       check=True, capture_output=True)
+        encrypted(path / 'App')
+    whole(phone, 'programs')
+    listed = {a['id'] for a in plistlib.loads((phone.state / 'status.plist').read_bytes())}
+    assert listed == {'com.example.lacks'}, listed
+    kept = {Path(k).parent.name: v[1] for k, v in plistlib.loads((phone.state / 'programs.plist').read_bytes()).items()}
+    assert kept == {n: n == 'lacks' for n in cases}, kept
+    shutil.rmtree(phone.apps / 'lacks')
+    phone.auto()
+    assert not phone.listed(), phone.listed()
+
+
 def left_out(phone):
     """The App Store leaves Swift's Span library out for iOS 26, which the phone reports. An app that fits this iOS does not open without it."""
     span = 'libswiftCompatibilitySpan.dylib'
@@ -293,23 +332,23 @@ def allApps(phone):
     quiet(phone, 'iOS 15 after listing all apps')
 
 
-def exportBlocked(phone):
-    """Export fails before mutation both from the command line and from a queued request."""
+def exportFails(phone):
+    """Exporting on iOS 15 without the package's files fails and changes nothing, from the command line and from a queued request."""
     phone.more = {'ENCORE_TEST_IOS': '15.6'}
     fixture = phone.app('F', identifier=FIXTURE, minimum='15.6', encrypted=False,
                         load='@loader_path/Frameworks/encore-lite/EncoreApps16.dylib')
     before = snapshot(fixture)
     env = {**os.environ, 'ENCORE_TEST_ROOT': str(phone.root), 'ENCORE_SYSTEM': '15.6', 'ENCORE_TEST_IOS': '15.6'}
     result = subprocess.run([TOOL, 'export', FIXTURE], capture_output=True, text=True, timeout=20, env=env)
-    assert result.returncode == 1 and 'exporting is not supported on iOS 15' in result.stderr, (result.returncode, result.stderr)
+    assert result.returncode == 1 and 'missing' in result.stderr, (result.returncode, result.stderr)
     exports = phone.root / 'private/var/tmp/encore-exports'
-    assert not exports.exists() and snapshot(fixture) == before
+    assert not list(exports.glob('*.ipa')) and snapshot(fixture) == before
     phone.choices.mkdir()
     (phone.choices / FIXTURE).write_text('export')
     whole(phone, 'iOS 15 export request')
     said = plistlib.loads((phone.state / 'result.plist').read_bytes())[FIXTURE]
-    assert said['action'] == 'export' and 'exporting is not supported on iOS 15' in said['error'], said
-    assert not exports.exists() and snapshot(fixture) == before
+    assert said['action'] == 'export' and 'missing' in said['error'], said
+    assert not list(exports.glob('*.ipa')) and snapshot(fixture) == before
 
 
 def stopped(phone):
@@ -494,8 +533,8 @@ def shared(phone):
 
 
 def main():
-    cases = [(c, '16') for c in (already, picked, trollstore, upgraded, shared, stopped, anyway, libraries, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, upgraded, nowhere, late, arrival, anyway, stopped)]
-    cases += [(c, '15.6') for c in (isolated, allApps, exportBlocked)]
+    cases = [(c, '16') for c in (already, picked, trollstore, upgraded, shared, stopped, anyway, libraries, programs, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, upgraded, nowhere, late, arrival, anyway, stopped)]
+    cases += [(c, '15.6') for c in (isolated, allApps, exportFails)]
 
     def one(case):
         with tempfile.TemporaryDirectory(prefix='encore-state') as d:

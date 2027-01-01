@@ -10,6 +10,11 @@ extension DisplayRepresentation {
                 image: Image?, synonyms: [LocalizedStringResource]) {
         self.init(title: title, subtitle: subtitle, image: image)
     }
+    // Set after the object is made as well (Forza Live, issue 281). Other words that Siri could find it by; iOS 16 has no place for them.
+    public var encoreSynonyms: [LocalizedStringResource] { get { [] } set {} }
+}
+extension TypeDisplayRepresentation {
+    public var encoreSynonyms: [LocalizedStringResource] { get { [] } set {} }
 }
 
 extension IndexedEntity {

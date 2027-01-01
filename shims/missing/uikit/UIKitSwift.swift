@@ -141,28 +141,31 @@ private func registration(_ token: Any) -> any UITraitChangeRegistration {
     unsafeBitCast(token as AnyObject, to: (any UITraitChangeRegistration).self)
 }
 
+// For TraitObserver.m, which knows Apple's traits by these.
+private func names(_ traits: [any UITraitDefinition.Type]) -> [Any] { traits.map { String(describing: $0) } }
+
 // The handler- and action:-only spellings exist on these classes in shims/trait-storage already, so the
-// witnesses here carry their own names. The registrations fire on any trait change.
+// witnesses here carry their own names.
 extension UIViewController: UITraitChangeObservable {
     @_implements(UITraitChangeObservable, registerForTraitChanges(_:handler:))
     public func encoreObservableRegister<TraitEnvironment: UITraitEnvironment>(
         _ traits: [any UITraitDefinition.Type],
         handler: @escaping (TraitEnvironment, UITraitCollection) -> Void
     ) -> any UITraitChangeRegistration {
-        registration(encoreRegister([]) { environment, previous in
+        registration(encoreRegister(names(traits)) { environment, previous in
             if let environment = environment as? TraitEnvironment { handler(environment, previous) }
         })
     }
 
     public func registerForTraitChanges(_ traits: [any UITraitDefinition.Type], target: Any,
                                         action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: target, action: action))
+        registration(encoreRegister(names(traits), target: target, action: action))
     }
 
     @_implements(UITraitChangeObservable, registerForTraitChanges(_:action:))
     public func encoreObservableRegister(_ traits: [any UITraitDefinition.Type],
                                          action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: self, action: action))
+        registration(encoreRegister(names(traits), target: self, action: action))
     }
 
     @_implements(UITraitChangeObservable, unregisterForTraitChanges(_:))
@@ -177,20 +180,20 @@ extension UIView: UITraitChangeObservable {
         _ traits: [any UITraitDefinition.Type],
         handler: @escaping (TraitEnvironment, UITraitCollection) -> Void
     ) -> any UITraitChangeRegistration {
-        registration(encoreRegister([]) { environment, previous in
+        registration(encoreRegister(names(traits)) { environment, previous in
             if let environment = environment as? TraitEnvironment { handler(environment, previous) }
         })
     }
 
     public func registerForTraitChanges(_ traits: [any UITraitDefinition.Type], target: Any,
                                         action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: target, action: action))
+        registration(encoreRegister(names(traits), target: target, action: action))
     }
 
     @_implements(UITraitChangeObservable, registerForTraitChanges(_:action:))
     public func encoreObservableRegister(_ traits: [any UITraitDefinition.Type],
                                          action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: self, action: action))
+        registration(encoreRegister(names(traits), target: self, action: action))
     }
 
     @_implements(UITraitChangeObservable, unregisterForTraitChanges(_:))
@@ -205,20 +208,20 @@ extension UIPresentationController: UITraitChangeObservable {
         _ traits: [any UITraitDefinition.Type],
         handler: @escaping (TraitEnvironment, UITraitCollection) -> Void
     ) -> any UITraitChangeRegistration {
-        registration(encoreRegister([]) { environment, previous in
+        registration(encoreRegister(names(traits)) { environment, previous in
             if let environment = environment as? TraitEnvironment { handler(environment, previous) }
         })
     }
 
     public func registerForTraitChanges(_ traits: [any UITraitDefinition.Type], target: Any,
                                         action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: target, action: action))
+        registration(encoreRegister(names(traits), target: target, action: action))
     }
 
     @_implements(UITraitChangeObservable, registerForTraitChanges(_:action:))
     public func encoreObservableRegister(_ traits: [any UITraitDefinition.Type],
                                          action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: self, action: action))
+        registration(encoreRegister(names(traits), target: self, action: action))
     }
 
     @_implements(UITraitChangeObservable, unregisterForTraitChanges(_:))
@@ -233,20 +236,20 @@ extension UIWindowScene: UITraitChangeObservable {
         _ traits: [any UITraitDefinition.Type],
         handler: @escaping (TraitEnvironment, UITraitCollection) -> Void
     ) -> any UITraitChangeRegistration {
-        registration(encoreRegister([]) { environment, previous in
+        registration(encoreRegister(names(traits)) { environment, previous in
             if let environment = environment as? TraitEnvironment { handler(environment, previous) }
         })
     }
 
     public func registerForTraitChanges(_ traits: [any UITraitDefinition.Type], target: Any,
                                         action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: target, action: action))
+        registration(encoreRegister(names(traits), target: target, action: action))
     }
 
     @_implements(UITraitChangeObservable, registerForTraitChanges(_:action:))
     public func encoreObservableRegister(_ traits: [any UITraitDefinition.Type],
                                          action: Selector) -> any UITraitChangeRegistration {
-        registration(encoreRegister([], target: self, action: action))
+        registration(encoreRegister(names(traits), target: self, action: action))
     }
 
     @_implements(UITraitChangeObservable, unregisterForTraitChanges(_:))

@@ -15,6 +15,7 @@ LLVM and must not use anything it lacks. A library is converted function by func
   * replaces the metadata-kind table by iOS 16's (its built-in kinds are fixed; a longer table is a "conflicting METADATA_KIND");
   * poison constants -> undef, `fneg x` -> `fsub -0.0, x`, fast-math flags dropped from PHIs (a PHI record must have 1+2k fields);
   * compile-time samplers `[2 x i64] [state, 0]` -> a single i64 `state | 1<<63`;
+  * reads of textures without the sampler and the offset that AIR 2.8 gives them;
   * recomputes everything that depends on positions: module VST offset, function block offsets, the metadata index; renumbers the
     function values and function-local metadata when constants / metadata are added.
 
@@ -463,6 +464,7 @@ class ModuleCtx:
     def __init__(self, mod, top=None):
         self.mod = mod
         self.lowered = set()     # value ids of intrinsics whose every call was lowered away
+        self.added_types, self.retyped = [], {}      # types that passes asked for, and the declarations that lower_reads gives another
         self.names = {}          # module value id -> symbol name (needs the string table, i.e. `top`)
         if top is not None:
             st = [b for b in top if b.id == STRTAB]
@@ -479,6 +481,10 @@ class ModuleCtx:
         for r in mod.items:
             if isinstance(r, Record) and r.code == 8 and r.ops[4] == 0: self.fn_types.append(r.ops[2])
         self.void = next((i for i, (c, o) in enumerate(self.types) if c == 2), None)
+    def need_type(self, code, want):
+        t = next((i for i, (c, o) in enumerate(self.types) if c == code and o == want), None)
+        if t is None: t = len(self.types); self.types.append((code, want)); self.added_types.append((code, want))
+        return t
     def tcode(self, t): return self.types[t][0]
     def tops(self, t): return self.types[t][1]
     def mod_type(self, vid):
@@ -878,6 +884,100 @@ def lower_funnel_shifts(F):
     return n
 
 
+READS = {'1d': 0, '2d': 0, '3d': 0, '1d_array': 1, '2d_array': 1}         # kinds of textures: numbers between the place and the offset
+READ_SAMPLER = 'air.get_read_sampler'
+
+MIN_MAX = {'llvm.abs': 40, 'llvm.smax': 38, 'llvm.smin': 40, 'llvm.umax': 34, 'llvm.umin': 36}      # slt, sgt, slt, ugt, ult
+
+def lower_min_max(F):
+    """llvm.abs/smax/smin/umax/umin (LLVM 12) -> a comparison and a select. The compiler of an A16 does not know llvm.abs.i32 ("Undefined
+    symbols", Leica LUX, issue 237), and an A11's makes a shader with llvm.umin.i32 that draws nothing (Gemini, issue 287)."""
+    ctx = F.ctx
+    n = 0
+    items = []
+    for kind, x in F.items:
+        if kind == 'inst' and x.code == 34:
+            idx = 2 + (1 if x.items[1] >> 17 & 1 else 0)
+            callee = x.items[idx + 1].target
+            name = (ctx.names.get(callee[1]) if isinstance(callee, tuple) else None) or ''
+            what = '.'.join(name.split('.')[:2])
+            if what in MIN_MAX:
+                ret, i1 = ctx.tops(x.items[idx])[1], ctx.need_type(7, [1])
+                vector = ctx.tcode(ret) == 12
+                if not vector and ctx.tcode(ret) != 7: raise Unconvertible('%s of an unsupported type' % name)
+                truth = ctx.need_type(12, [ctx.tops(ret)[0], i1]) if vector else i1
+                def mk(code, ops, ty):
+                    i = Inst(code, ops, 3)
+                    i.has_value = True; i.ty = ty
+                    items.append(('inst', i)); return i
+                a, b = [r.target for r in x.items[idx + 2:idx + 4]]
+                if what == 'llvm.abs':                      # its second argument only says what the smallest number gives
+                    if vector: b = LConst(ret, Record(3, 2, [])); F.consts.append(b)
+                    else: b = int_const(F, ret, 0)
+                    yes, no = mk(2, [Ref(b, True), Ref(a, False), 1], ret), a       # x < 0 ? -x : x
+                else: yes, no = a, b
+                less = mk(28, [Ref(a, True), Ref(b, False), MIN_MAX[what]], truth)
+                x.code = 29; x.abbrev = 3; x.ty = ret
+                x.items = [Ref(yes, True), Ref(no, False), Ref(less, True)]
+                ctx.lowered.add(callee[1])
+                n += 1
+        items.append((kind, x))
+    if n:
+        F.items = items
+        F.insts = [x for k, x in F.items if k == 'inst' and x.has_value]
+    return n
+
+def lower_reads(F):
+    """AIR 2.8 (iOS 26) reads a texture with two arguments more: a sampler from air.get_read_sampler, which iOS 16 does not know ("unlowered
+    function call", Leica LUX), and an offset, which is always zero. Both are left out, which gives AIR 2.5's function of the same name."""
+    ctx = F.ctx
+    def callee(x):
+        t = x.items[2 + (x.items[1] >> 17 & 1) + 1].target
+        return (t[1], ctx.names.get(t[1], '')) if isinstance(t, tuple) else (None, '')
+    calls = [x for kind, x in F.items if kind == 'inst' and x.code == 34]
+    samplers = [x for x in calls if callee(x)[1] == READ_SAMPLER]
+    if not samplers: return 0
+    number = None
+    for x in calls:
+        vid, name = callee(x)
+        kind = name.split('.')[1] if name.startswith(('air.read_texture_', 'air.read_depth_')) else ''
+        kind = kind.split('_', 2)[2] if kind else ''
+        if kind not in READS: continue
+        idx = 2 + (x.items[1] >> 17 & 1)
+        ops, args = ctx.tops(x.items[idx]), x.items[idx + 2:]
+        at = 3 + READS[kind]                                        # texture, sampler, place, (which of the array), offset, level, access
+        if len(ops) != 2 + at + 3 or len(args) != at + 3: raise Unconvertible('%s with %d arguments' % (name, len(args)))
+        zero = args[at].target
+        null = ctx.mconsts.get(zero[1], (None, (None, 0)))[1][0] == 'null' if isinstance(zero, tuple) else isinstance(zero, LConst) and zero.rec.code == 2
+        if args[1].target not in samplers or ops[2 + at] != ops[4] or not null: raise Unconvertible('%s in another way' % name)
+        want = ops[:3] + ops[4:2 + at] + ops[3 + at:]
+        fn = ctx.need_type(21, want)
+        x.items[idx] = fn
+        x.items[idx + 2:] = args[:1] + args[2:at] + args[at + 1:]
+        ctx.retyped[vid] = fn
+        number = ops[2 + at + 1]
+    if number is None: number = next((i for i, (c, o) in enumerate(ctx.types) if c == 7 and o == [32]), None)
+    if number is None: raise Unconvertible('no i32 type')
+    # What belongs to an instruction names it by its number: something without effect takes the place of the call.
+    for x in samplers:
+        ctx.lowered.add(callee(x)[0])
+        zero = int_const(F, number, 0)
+        x.code = 2; x.abbrev = 3; x.items = [Ref(zero, True), Ref(zero, False), 0]; x.ty = number
+    return len(samplers)
+
+def retype_reads(mod, ctx):
+    """The types that passes asked for, and the declarations of lower_reads."""
+    tb = find(mod, TYPE)[0]
+    for code, ops in ctx.added_types: tb.items.append(Record(3, code, list(ops)))
+    for it in tb.items:
+        if isinstance(it, Record) and it.code == 1: it.ops = [it.ops[0] + len(ctx.added_types)]
+    vid = 0
+    for r in mod.items:
+        if isinstance(r, Record) and r.code in (7, 8, 14, 9, 15):
+            if vid in ctx.retyped: r.ops[2] = ctx.retyped[vid]
+            vid += 1
+
+
 # ======================================================================
 # retarget.py
 # ======================================================================
@@ -1098,7 +1198,7 @@ def shift_function_metadata(fb, first, k):
                 r.ops = head + pairs
 
 def rename_unused_declarations(top, mod, ctx):
-    """An llvm.* intrinsic the old LLVM does not know must not stay declared: keep the record, change the name (same length)."""
+    """An intrinsic the old compiler does not know must not stay declared: keep the record, change the name (same length)."""
     st = [b for b in top if b.id == STRTAB][0]
     rec = next(r for r in st.items if isinstance(r, Record) and r.blob is not None)
     blob = bytearray(rec.blob)
@@ -1107,7 +1207,7 @@ def rename_unused_declarations(top, mod, ctx):
         if isinstance(r, Record) and r.code in (7, 8, 14, 9, 15):
             if vid in ctx.lowered:
                 o = r.ops[0]
-                blob[o:o + 5] = b'encl.'          # 'llvm.' -> 'encl.' (not an intrinsic)
+                blob[o:o + 5] = b'encl.'          # not an intrinsic
             vid += 1
     rec.blob = bytes(blob)
 
@@ -1120,6 +1220,7 @@ def rewrite_module(top, mod, passes, version_fix):
     for F in funcs:
         for p in passes: total += p(F)
     if ctx.lowered: rename_unused_declarations(top, mod, ctx)
+    if ctx.added_types or ctx.retyped: retype_reads(mod, ctx)
     if total or added or md_added:
         for F, fb in zip(funcs, find(mod, FUNCTION)):
             fb.items = encode_function(F, ctx.nmod + added)
@@ -1151,7 +1252,7 @@ def retarget_module(mod, opts, top=None):
     if opts.get('attrs'): st['attrs'] = strip_attrs(mod)
     if opts.get('poison'): st['poison'] = poison_to_undef(mod)
     if opts.get('unops') or opts.get('versions'):
-        passes = [lower_unops, strip_phi_flags, lower_funnel_shifts] if opts.get('unops') else []
+        passes = [lower_unops, strip_phi_flags, lower_funnel_shifts, lower_min_max, lower_reads] if opts.get('unops') else []
         st['unops'], st['consts_added'] = rewrite_module(top, mod, passes, opts.get('versions'))
     if opts.get('samplers'): st['samplers'] = convert_samplers(top, mod)
     if opts.get('kinds'): st['kinds'] = fix_md_kinds(mod)

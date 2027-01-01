@@ -1,7 +1,37 @@
 import CoreGraphics
 
 @main struct EditorGeometryChecks {
+    #if ENCORE_IOS15
+    static func checkComposerSheet() {
+        let window = CGRect(x: 0, y: 0, width: 428, height: 926)
+        let keyboard = CGRect(x: 0, y: 548, width: 428, height: 378)
+        let composer = CGRect(x: 12, y: 443, width: 404, height: 45)
+        let menu = CGRect(x: 0, y: 620, width: 428, height: 306)
+        func hidden(_ sheet: CGRect, _ keys: CGRect, _ editor: CGRect) -> Bool {
+            EditorGeometry.hidesBottomSheet(sheet, editor: editor, keyboard: keys, window: window)
+        }
+        precondition(!EditorGeometry.obscuresSheet(menu, editor: composer, keyboard: keyboard))
+        precondition(hidden(menu, keyboard, composer))
+        precondition(hidden(menu, menu, composer))
+        precondition(!hidden(menu, keyboard.offsetBy(dx: 0, dy: 73), composer))
+        precondition(!hidden(menu, keyboard.insetBy(dx: 40, dy: 0), composer))
+        precondition(!hidden(menu, keyboard.offsetBy(dx: 0, dy: -8), composer))
+        precondition(!hidden(menu, .zero, composer))
+        precondition(!hidden(menu, .infinite, composer))
+        precondition(!hidden(menu.insetBy(dx: 20, dy: 0), keyboard, composer))
+        precondition(!hidden(menu.offsetBy(dx: 0, dy: -10), keyboard, composer))
+        precondition(!hidden(.zero, keyboard, composer))
+        precondition(!hidden(menu, keyboard, composer.offsetBy(dx: 0, dy: 240)))
+        precondition(!hidden(menu, keyboard, composer.offsetBy(dx: -20, dy: 0)))
+        precondition(!hidden(menu, keyboard, .zero))
+        print("Sheet passed 14 keyboard and frame checks")
+    }
+    #endif
+
     static func main() {
+        #if ENCORE_IOS15
+        checkComposerSheet()
+        #endif
         let field = CGRect(x: 45, y: 411.67, width: 326, height: 46)
         let caret = CGRect(x: 60, y: 427.67, width: 2, height: 25.67)
         let hint = CGRect(x: 61, y: 429.33, width: 101.67, height: 20.33)

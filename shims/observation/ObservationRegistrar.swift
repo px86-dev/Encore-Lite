@@ -4,6 +4,40 @@ import Dispatch
 @_silgen_name("encoreWindowChange") private func windowChange()
 @_silgen_name("encoreViewReader") private func viewReader() -> UInt64
 @_silgen_name("encoreRefreshReader") private func refreshReader(_ reader: UInt64)
+@_silgen_name("encoreReaderIsBody") private func isBody(_ reader: UInt64) -> Bool
+@_silgen_name("encoreReaderIsShown") private func isShown(_ reader: UInt64) -> Bool
+
+@_silgen_name("encoreReaderIsRepresentable") private func isRepresentable(_ reader: UInt64) -> Bool
+@_silgen_name("encoreReaderIsContainer") private func isContainer(_ reader: UInt64) -> Bool
+
+// UIKit representables (main thread only). SwiftUI does not run updateUIView again because an attribute was invalidated, so as a
+// reader of the graph a representable never answered: it was refreshed four times and then the content of the window was made
+// anew, for every change that ChatGPT's side menu or its text field had read. Newer versions run the update once more, and so do we:
+// - what the update itself reads is watched by trackUpdate, which repeats it;
+// - for what was read when the view was made, `repeats` holds the update.
+nonisolated(unsafe) private var updatedReader: UInt64 = 0
+nonisolated(unsafe) private var representables: [UInt64: (() -> Void)?] = [:]
+func readingForItself(_ update: () -> Void) {
+  let reader = viewReader()
+  guard reader != 0 else { return update() }
+  let outer = updatedReader
+  updatedReader = reader
+  defer { updatedReader = outer }
+  update()
+}
+
+/// The representable that is made or updated now, if it read a model when it was made; 0 if not.
+@_silgen_name("encoreMadeRepresentable")
+public func madeRepresentable() -> UInt64 {
+  guard !representables.isEmpty else { return 0 }
+  let reader = viewReader()
+  return representables[reader] == nil ? 0 : reader
+}
+/// How to update it again; nil when it is dismantled.
+@_silgen_name("encoreRepeatRepresentable")
+public func repeatRepresentable(_ reader: UInt64, _ update: (() -> Void)?) {
+  if let update { representables[reader] = .some(update) } else { representables.removeValue(forKey: reader) }
+}
 
 // Diagnostic: with /private/var/tmp/encore-log-observation present, every observed
 // read and write is appended to /private/var/tmp/encore-observation.txt.
@@ -53,17 +87,21 @@ private func scheduleReaders(_ change: ReaderChange, _ readers: Set<UInt64>) {
         pending = [:]
         return changes
       }
-      var batch = Set<ReaderDependency>()
+      var batch = Set<ReaderDependency>(), again = Set<UInt64>()
       for (change, readers) in changes {
         let current = change.source.table?.withCriticalRegion { $0[change.key] }
         for view in readers where current?.contains(view) != true {
+          if let update = representables[view] {
+            if again.insert(view).inserted { update?() }
+            continue
+          }
           batch.insert(ReaderDependency(view: view, change: change))
         }
       }
       guard !batch.isEmpty else { return }
       let ticket = RefreshTicket()
       awaitingViews.withCriticalRegion { waiting in
-        for dependency in batch { waiting[dependency] = ticket }
+        for dependency in batch { waiting[dependency.view, default: [:]][dependency.change] = ticket }
       }
       refreshBatch(batch, ticket: ticket, delays: [100, 300, 900])
     }
@@ -73,21 +111,28 @@ private func scheduleReaders(_ change: ReaderChange, _ readers: Set<UInt64>) {
 // An invalidation can be swallowed when it arrives in the same update cycle that
 // just evaluated the view (the body re-reads its model, then an `onAppear`-style
 // action changes it again). A view that has not read its model again after its
-// refresh is refreshed once more, a few times with growing delays.
+// refresh is refreshed once more, a few times with growing delays. If that does
+// not help either and the view is on the screen, the content of the window is made anew.
 // Register before invalidation so a synchronous read can acknowledge it.
 // An older timeout must never consume a newer invalidation of the same view.
 private final class RefreshTicket: Sendable {}
-private let awaitingViews = _ManagedCriticalState([ReaderDependency: RefreshTicket]())
+private let awaitingViews = _ManagedCriticalState([UInt64: [ReaderChange: RefreshTicket]]())
 private func refreshBatch(_ batch: Set<ReaderDependency>, ticket: RefreshTicket, delays: [Int]) {
   // One layout can serve multiple pending properties. A partial layout
   // acknowledges only the properties it actually read.
   for view in Set(batch.map(\.view)) { refreshReader(view) }
-  guard let delay = delays.first else { return }
+  guard let delay = delays.first else {
+    if Set(batch.map(\.view)).contains(where: isShown) { windowChange() }
+    return
+  }
   DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) {
     let stale = awaitingViews.withCriticalRegion { waiting -> Set<ReaderDependency> in
-      let stale = batch.filter { waiting[$0] === ticket }
+      let stale = batch.filter { waiting[$0.view]?[$0.change] === ticket }
       if delays.count == 1 {
-        for dependency in stale { waiting.removeValue(forKey: dependency) }
+        for dependency in stale {
+          waiting[dependency.view]?.removeValue(forKey: dependency.change)
+          if waiting[dependency.view]?.isEmpty == true { waiting.removeValue(forKey: dependency.view) }
+        }
       }
       return stale
     }
@@ -426,12 +471,29 @@ public struct ObservationRegistrar: Sendable {
   ) {
     #if ENCORE_MOBILE
     let reader = viewReader()
-    if reader != 0 {
-      _ = extent.readers.withCriticalRegion { $0[keyPath, default: []].insert(reader) }
-      awaitingViews.withCriticalRegion { waiting in
-        guard !waiting.isEmpty else { return }
-        let change = ReaderChange(source: extent.source, key: keyPath)
-        waiting.removeValue(forKey: ReaderDependency(view: reader, change: change))
+    if reader != 0, reader == updatedReader {
+      // It may have read this when it was made, too.
+      extent.readers.withCriticalRegion { readers in
+        guard readers[keyPath]?.remove(reader) != nil, readers[keyPath]!.isEmpty else { return }
+        readers.removeValue(forKey: keyPath)
+      }
+    } else if reader != 0 {
+      let new = extent.readers.withCriticalRegion { $0[keyPath, default: []].insert(reader).inserted }
+      if new, representables[reader] == nil {
+        if isRepresentable(reader) {
+          representables[reader] = .some(nil)
+        } else if isContainer(reader) {
+          extent.readers.withCriticalRegion { readers in
+            if readers[keyPath]?.remove(reader) != nil, readers[keyPath]!.isEmpty { readers.removeValue(forKey: keyPath) }
+          }
+        }
+      }
+      if awaitingViews.withCriticalRegion({ $0[reader] != nil }) {
+        let whole = isBody(reader)
+        awaitingViews.withCriticalRegion { waiting in
+          if !whole { waiting[reader]?.removeValue(forKey: ReaderChange(source: extent.source, key: keyPath)) }
+          if whole || waiting[reader]?.isEmpty == true { waiting.removeValue(forKey: reader) }
+        }
       }
     }
     observationLog("read \(Subject.self).\(Member.self) \(keyPath) reader=\(reader) main=\(pthread_main_np())")
@@ -482,7 +544,6 @@ public struct ObservationRegistrar: Sendable {
     observationLog("write \(Subject.self).\(Member.self) \(keyPath) views=\(views?.count ?? 0) main=\(pthread_main_np())")
     if let views {
       scheduleReaders(ReaderChange(source: extent.source, key: keyPath), views)
-      if viewReader() == 0 { windowChange() }
     }
     #else
     context.didSet(subject, keyPath: keyPath)

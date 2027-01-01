@@ -53,16 +53,38 @@ static BOOL prepareResponder(SEL selector) {
     class_addMethod(gResponderClass, selector, (IMP)zeroReply, "v@:");
     return YES;
 }
-// An object that forwards messages itself (a proxy, a list of delegates) knows better.
+// An object that forwards messages itself (a proxy, a list of delegates) knows better. One that is asked may ask for its own target in turn, which leads
+// here again: the answer is its own then (GOAT, whose Embrace SDK wraps the delegate of a URLSession).
 static BOOL forwardsItself(id object, SEL selector) {
+    static _Thread_local int asking;
+    if (asking) return YES;
+    // KVO forwards an intercepted setter to the implementation on its superclass.
+    Class type = object_getClass(object);
+    if (sOlder && !strncmp(class_getName(type), "NSKVONotifying_", sizeof("NSKVONotifying_") - 1) &&
+        class_getInstanceMethod(class_getSuperclass(type), selector)) return YES;
     static IMP original;
     SEL signature = @selector(methodSignatureForSelector:);
     if (!original) original = class_getMethodImplementation(objc_getClass("NSObject"), signature);
-    if (class_getMethodImplementation(object_getClass(object), signature) == original) return NO;
-    return ((id (*)(id, SEL, SEL))objc_msgSend)(object, signature, selector) != nil;
+    if (class_getMethodImplementation(type, signature) == original) return NO;
+    asking = 1;
+    const BOOL does = ((id (*)(id, SEL, SEL))objc_msgSend)(object, signature, selector) != nil;
+    asking = 0;
+    return does;
+}
+
+// The runtime asks for the target of a message that was sent and has no method (from CoreFoundation's ___forwarding___). An app can ask as well, to learn
+// whether an object would pass a message on, and has to hear the truth: GOAT's Embrace SDK then sent the challenge of every connection to the stand-in,
+// which answers nothing, and no request came to an end. An override that asks its superclass still speaks for the runtime.
+static BOOL onlyAsked(id object, const void *caller, IMP mine) {
+    static const void *foundation; static dispatch_once_t once;
+    dispatch_once(&once, ^{ Dl_info info; if (dladdr((const void *)CFRetain, &info)) foundation = info.dli_fbase; });
+    Dl_info info;
+    return foundation && dladdr(caller, &info) && info.dli_fbase != foundation &&
+        class_getMethodImplementation(object_getClass(object), @selector(forwardingTargetForSelector:)) == mine;
 }
 
 static id forwardMissing(id self, SEL _cmd, SEL selector) {
+    if (onlyAsked(self, __builtin_return_address(0), (IMP)forwardMissing)) return gOriginal ? gOriginal(self, _cmd, selector) : nil;
     if (sOlder && initializes(selector) && !forwardsItself(self, selector) && class_addMethod(object_getClass(self), selector, (IMP)plainInit, "@@:")) return self;
     if (prepareResponder(selector) && !forwardsItself(self, selector)) {
         os_log_error(OS_LOG_DEFAULT, "encore: missing method %{public}s on %{public}s", sel_getName(selector),
@@ -73,6 +95,7 @@ static id forwardMissing(id self, SEL _cmd, SEL selector) {
 }
 
 static id forwardMissingClass(id self, SEL _cmd, SEL selector) {
+    if (onlyAsked(self, __builtin_return_address(0), (IMP)forwardMissingClass)) return gOriginalClass ? gOriginalClass(self, _cmd, selector) : nil;
     if (prepareResponder(selector) && !(sOlder && forwardsItself(self, selector))) return gResponder;
     return gOriginalClass ? gOriginalClass(self, _cmd, selector) : nil;
 }
@@ -192,6 +215,15 @@ static void installMisc(void) {
         return ((id (*)(id, SEL, id, id))objc_msgSend)(self, sel_registerName("initWithQueryString:attributes:"), query, @[]);
     }, "@@:@@", NO);
     installAudioPermissions();
+    // iOS 18's, with attributes. The caller appends what it gets, and nil ends the app (ChatGPT on iOS 17, issue 192). iOS 16's library has
+    // it already (shims/uikit/Traits.h).
+    add("NSAttributedString", "attributedStringWithAttachment:attributes:", ^id(id self, id attachment, NSDictionary *attributes) {
+        NSAttributedString *plain = ((id (*)(id, SEL, id))objc_msgSend)(self, sel_registerName("attributedStringWithAttachment:"), attachment);
+        if (!attributes.count) return plain;
+        NSMutableAttributedString *text = [plain mutableCopy];
+        [text addAttributes:attributes range:NSMakeRange(0, text.length)];
+        return text;
+    }, "@@:@@", YES);
     add("PKToolPicker", "initWithToolItems:", ^id(id self, NSArray *items) {
         return ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("init"));
     }, "@@:@", NO);
@@ -199,6 +231,10 @@ static void installMisc(void) {
         CGPoint offset = ((CGPoint (*)(id, SEL))objc_msgSend)(self, sel_registerName("contentOffset"));
         ((void (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(self, sel_registerName("setContentOffset:animated:"), offset, NO);
     }, "v@:", NO);
+    add("UITabBarController", "isTabBarHidden", ^BOOL(id self) {
+        id bar = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("tabBar"));
+        return ((BOOL (*)(id, SEL))objc_msgSend)(bar, sel_registerName("isHidden"));
+    }, "B@:", NO);
     add("UITabBarController", "setTabBarHidden:animated:", ^(id self, BOOL hidden, BOOL animated) {
         id bar = ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("tabBar"));
         ((void (*)(id, SEL, BOOL))objc_msgSend)(bar, sel_registerName("setHidden:"), hidden);

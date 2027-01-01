@@ -2,13 +2,26 @@
 // Shared between the app-linked library and the guarded UIKit plug-in.
 // This header has no constructor. The caller owns activation and scrolling.
 #include <objc/runtime.h>
+#include <stdbool.h>
+#include <stdlib.h>
 
 // The iOS 16 display pipeline used by these views only needs SDR.
 static long standard_range(id object, SEL selector) { return 0; }
 static void set_range(id object, SEL selector, long range) {}
+// class_getInstanceMethod sends +initialize to the class when it finds nothing, and this runs while the app is still being loaded: Alibaba has an
+// +initialize for a class of UIKit that asks for the screen, which waited for another thread, and that one for the loader (issue 351). Only read the lists.
+static bool has_method(Class cls, SEL selector) {
+    for (; cls; cls = class_getSuperclass(cls)) {
+        unsigned count = 0; Method *methods = class_copyMethodList(cls, &count); bool found = false;
+        for (unsigned i = 0; i < count && !found; i++) found = method_getName(methods[i]) == selector;
+        free(methods);
+        if (found) return true;
+    }
+    return false;
+}
 static void add_missing(Class cls, const char *name, IMP implementation, const char *types) {
     SEL selector = sel_registerName(name);
-    if (cls && !class_getInstanceMethod(cls, selector))
+    if (cls && !has_method(cls, selector))
         class_addMethod(cls, selector, implementation, types);
 }
 

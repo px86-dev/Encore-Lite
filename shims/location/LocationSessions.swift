@@ -13,12 +13,46 @@ public final class CLBackgroundActivitySession: @unchecked Sendable {
 public final class CLServiceSession: @unchecked Sendable {
     public enum AuthorizationRequirement { case none, whenInUse, always }
     private var session: LocationAuthorization?
+    public let diagnostics: Diagnostics
 
     public init(authorization: AuthorizationRequirement) {
+        diagnostics = Diagnostics(authorization, precise: false)
         request(authorization, purpose: nil)
     }
     public init(authorization: AuthorizationRequirement, fullAccuracyPurposeKey: String) {
+        diagnostics = Diagnostics(authorization, precise: true)
         request(authorization, purpose: fullAccuracyPurposeKey)
+    }
+
+    /// What stands in the way of the session's requirement.
+    public struct Diagnostic: Sendable {
+        public internal(set) var authorizationDenied = false
+        public internal(set) var authorizationDeniedGlobally = false
+        public internal(set) var authorizationRestricted = false
+        public internal(set) var insufficientlyInUse = false
+        public internal(set) var fullAccuracyDenied = false
+        public internal(set) var alwaysAuthorizationDenied = false
+        public internal(set) var serviceSessionRequired = false
+        public internal(set) var authorizationRequestInProgress = false
+    }
+    /// One for the state now and one for each change (Wheelz asks for them right after signing in, issue 267).
+    public final class Diagnostics: AsyncSequence, Sendable {
+        public typealias Element = Diagnostic
+        let requirement: AuthorizationRequirement, precise: Bool
+        init(_ requirement: AuthorizationRequirement, precise: Bool) { (self.requirement, self.precise) = (requirement, precise) }
+        public struct Iterator: AsyncIteratorProtocol {
+            var base: AsyncStream<Diagnostic>.Iterator
+            public mutating func next() async throws -> Diagnostic? { await base.next() }
+        }
+        public typealias AsyncIterator = Iterator
+        public func makeAsyncIterator() -> Iterator {
+            let stream = AsyncStream<Diagnostic>(bufferingPolicy: .bufferingNewest(1)) { continuation in
+                let source = DiagnosticSource(requirement, precise, continuation)
+                continuation.onTermination = { _ in source.stop() }
+                source.start()
+            }
+            return Iterator(base: stream.makeAsyncIterator())
+        }
     }
     public func invalidate() {
         DispatchQueue.main.async { self.session = nil }
@@ -76,6 +110,43 @@ private final class LocationAuthorization: NSObject, CLLocationManagerDelegate {
         pendingPurpose = nil
         if manager.accuracyAuthorization == .reducedAccuracy {
             manager.requestTemporaryFullAccuracyAuthorization(withPurposeKey: purpose)
+        }
+    }
+}
+
+/// Tells the state of the permission, on the main thread, where a manager's delegate is called.
+private final class DiagnosticSource: NSObject, CLLocationManagerDelegate, @unchecked Sendable {
+    private let requirement: CLServiceSession.AuthorizationRequirement, precise: Bool
+    private let continuation: AsyncStream<CLServiceSession.Diagnostic>.Continuation
+    private var manager: CLLocationManager?
+
+    init(_ requirement: CLServiceSession.AuthorizationRequirement, _ precise: Bool, _ continuation: AsyncStream<CLServiceSession.Diagnostic>.Continuation) {
+        (self.requirement, self.precise, self.continuation) = (requirement, precise, continuation)
+    }
+    func start() {
+        DispatchQueue.main.async {
+            let manager = CLLocationManager()
+            self.manager = manager
+            manager.delegate = self             // the delegate hears of the state right away
+        }
+    }
+    func stop() {
+        DispatchQueue.main.async { self.manager?.delegate = nil; self.manager = nil }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        var found = CLServiceSession.Diagnostic()
+        switch manager.authorizationStatus {
+        case .notDetermined: found.authorizationRequestInProgress = requirement != .none
+        case .restricted: found.authorizationRestricted = true
+        case .denied: found.authorizationDenied = true
+        case .authorizedWhenInUse: found.alwaysAuthorizationDenied = requirement == .always
+        default: break
+        }
+        found.fullAccuracyDenied = precise && authorized(manager) && manager.accuracyAuthorization == .reducedAccuracy
+        let continuation = self.continuation
+        DispatchQueue.global().async {          // asking takes a while; not on the main thread
+            if found.authorizationDenied { found.authorizationDeniedGlobally = !CLLocationManager.locationServicesEnabled() }
+            continuation.yield(found)
         }
     }
 }

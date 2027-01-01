@@ -21,7 +21,9 @@ LOCAL = ROOT / 'local/takeover'
 BASE = LOCAL / 'base'
 BUNDLE = LOCAL / 'assets-local/Assets_Assets.bundle'
 OPUS = Path(os.environ.get('ENCORE_OPUS_PREFIX', '/opt/homebrew/opt/opus')).resolve()
-AUDIO_LINK = ['-Wl,-load_hidden,' + str(OPUS / 'lib/libopus.a'), '-framework', 'CoreMedia']
+AUDIO_LINK = ['-Wl,-load_hidden,' + str(OPUS / 'lib/libopus.a'), '-framework', 'CoreMedia', '-framework', 'AVFoundation']
+AVIF = ROOT / 'build/avif/out/lib'      # scripts/build_avif.sh, for iOS 15
+AVIF_LINK = ['-Wl,-load_hidden,' + str(AVIF / n) for n in ('libavif.a', 'libdav1d.a')]
 OUTPUT = ROOT / 'build/encorecompat.dylib'
 
 # Keep link order identical between the legacy local build and the mobile build.
@@ -338,10 +340,11 @@ def compile_all(work, *, mobile=False, diagnostics=(), ios15=False):
         objects.extend(diagnostics)
         if mobile:
             missing = missing_api.result()
-            # The local baseline has empty stand-ins for part of the keyframe and phase animators and of UIKit gestures. Mixed
-            # with the real ones from shims/missing they do not conform to each other's protocols, and the first use ends the app.
+            # The local baseline has empty stand-ins for part of the keyframe and phase animators, of the animations and
+            # transactions with a body, and of UIKit gestures. Mixed with the real ones from shims/missing they do not conform
+            # to each other's protocols, and the first use ends the app.
             real = {n for o in missing if o.suffix == '.o' for n in build_missing.defined(o)
-                    if re.search('[kK]eyframe|[pP]haseAnimator|22PlaceholderContentView|GestureRecognizerRepresentable|23UIGestureRecognizerType|^_[$]s7Symbols|22ContentUnavailableView|UnavailableContent', n)}
+                    if re.search('[kK]eyframe|[pP]haseAnimator|9animation_4body|11transaction_4body|22PlaceholderContentView|GestureRecognizerRepresentable|23UIGestureRecognizerType|^_[$]s7Symbols|22ContentUnavailableView|UnavailableContent', n)}
             objects = build_missing.hide(objects, real, work)
             if ios15:       # whole frameworks (inert_module.py): what other parts have of them, for an iOS that lacks a few names, steps back
                 import inert_module
@@ -410,7 +413,9 @@ exports:
     if mobile and stubs:
         objects.extend(stubs['libraries'])
         extra_frameworks = ['-F', str(stubs['frameworks'])]
-    link_extra = [*AUDIO_LINK, '-licucore', '-lc++', '-I', work, '-DENCORE_WIDGET_BINDINGS'] + (['-DENCORE_IOS15'] if ios15 else []) if mobile else []
+    if mobile:
+        compat_symbols.check_system_names()
+    link_extra = [*AUDIO_LINK, *(AVIF_LINK if ios15 else ()), '-licucore', '-lc++', '-I', work, '-DENCORE_WIDGET_BINDINGS'] + (['-DENCORE_IOS15'] if ios15 else []) if mobile else []
     run(['clang', '-target', 'arm64-apple-macosx14.0', '-mcpu=apple-a9', '-isysroot', sdk, *extra_frameworks, '-F', frameworks,
          '-dynamiclib', '-install_name', install_name,
          '-Wl,-undefined,dynamic_lookup', '-Wl,-not_for_dyld_shared_cache', *reexports,

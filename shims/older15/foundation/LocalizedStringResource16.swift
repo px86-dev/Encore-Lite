@@ -73,6 +73,25 @@ extension LocalizedStringResource {
     }
 }
 
+// Written down as the text it stands for in the language of the moment, and where it came from.
+extension LocalizedStringResource: Codable {
+    private enum Keys: String, CodingKey { case key, text, table, locale }
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: Keys.self)
+        self.init(stringLiteral: try values.decode(String.self, forKey: .key))
+        defaultValue = String.LocalizationValue(try values.decode(String.self, forKey: .text))
+        table = try values.decodeIfPresent(String.self, forKey: .table)
+        locale = try values.decode(Locale.self, forKey: .locale)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: Keys.self)
+        try values.encode(key, forKey: .key)
+        try values.encode(String(localized: self), forKey: .text)
+        try values.encodeIfPresent(table, forKey: .table)
+        try values.encode(locale, forKey: .locale)
+    }
+}
+
 extension LocalizedStringResource: Equatable, ExpressibleByStringInterpolation, CustomLocalizedStringResourceConvertible {
     public typealias StringInterpolation = String.LocalizationValue.StringInterpolation
     public static func == (a: LocalizedStringResource, b: LocalizedStringResource) -> Bool {

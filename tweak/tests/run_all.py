@@ -28,6 +28,8 @@ def main():
     jobs.append(('firmware', ['firmware.py']))
     jobs.append(('packages', ['packages.py']))
     jobs.append(('state', ['state.py']))
+    jobs.append(('signed code pages', ['signed_pages.py']))
+    jobs.append(('iOS 15 signed updates', ['signed_update.py']))
     jobs.append(('older processors', ['processor.py']))
     jobs.append(('iOS 15', ['system15.py']))
     jobs.append(('iOS 15 fixture waiting', ['fixture_waiting.py']))
@@ -42,6 +44,14 @@ def main():
     jobs += [('%s %s' % (name, app), [*command, app]) for app in APPS for name, command in each]
     jobs.append(('unavailable', ['unavailable.py']))
     jobs.append(('left out by the store', ['left_out.py']))
+    jobs.append(('a library without symbols', ['no_symbols.py']))
+    jobs.append(('to_chars', ['to_chars.py']))
+    jobs.append(('names that moved', ['moved_names.py']))
+    jobs.append(('names that both have', ['own_versions.py']))
+    jobs.append(('caches of generic types', ['generic_caches.py']))
+    jobs.append(('fields without a name', ['nameless_fields.py']))
+    jobs.append(('a question asked elsewhere', ['asked_elsewhere.py']))
+    jobs.append(('a version check of its own', ['own_check.py']))
 
     def run(job):
         name, command = job

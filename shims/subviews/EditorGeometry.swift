@@ -51,6 +51,14 @@ enum EditorGeometry {
         return sheet.intersection(keyboard).height > sheet.height / 2
     }
 
+    static func hidesBottomSheet(_ sheet: CGRect, editor: CGRect, keyboard: CGRect, window: CGRect) -> Bool {
+        guard !window.isEmpty, !window.isInfinite, !keyboard.isEmpty, !keyboard.isInfinite,
+              !sheet.isEmpty, !editor.isEmpty, window.contains(editor), window.contains(sheet),
+              sheet.minX == window.minX, sheet.maxX == window.maxX, sheet.maxY == window.maxY,
+              editor.maxY <= keyboard.minY else { return false }
+        return keyboard.contains(sheet)
+    }
+
     // Match the insertion edge in either writing direction. The placeholder
     // must fit a single line and lie entirely inside the editor.
     static func matches(_ rect: CGRect, in box: CGRect, caret: CGRect, restored: Bool = false) -> Bool {

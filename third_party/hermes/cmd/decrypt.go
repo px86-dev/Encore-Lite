@@ -23,11 +23,12 @@ func decryptPackage(ctx context.Context, progress io.Writer, ipaPath string, opt
 	if err != nil {
 		return nil, err
 	}
-	defer clear(machineID)
+	defer func() { clear(machineID) }()
 	owner, err := runtimefairplay.PackageOwner(ipaPath)
 	if err != nil {
 		return nil, err
 	}
+	machineID = runtimefairplay.CachedMachineID(owner, machineID)
 	result, found, err := decryptCachedPackage(ctx, progress, ipaPath, outputPath, owner, machineID)
 	if err != nil || found {
 		return result, err

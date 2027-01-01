@@ -6,7 +6,8 @@
 
 // Provide stub symbols for host unit testing before including MissingFunctions.c directly.
 const char encoreMissingThunks[8] __asm__("_encoreMissingThunks") = {0};
-const char encoreEmptyTupleMetadata[16] __asm__("_$sytN") = {0};
+static const void *const tupleWitnesses[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, (void *)1, 0, (void *)0xbad};
+const void *const tuple[4] __asm__("_$sytN") = {tupleWitnesses, (void *)0x301, 0, 0};
 const char encoreEmptyArrayStorage[32] __asm__("__swiftEmptyArrayStorage") = {0};
 const char encoreEmptySetSingleton[32] __asm__("__swiftEmptySetSingleton") = {0};
 const char encoreEmptyDictionarySingleton[32] __asm__("__swiftEmptyDictionarySingleton") = {0};
@@ -147,6 +148,11 @@ int main(int argc, char **argv) {
     assert(encoreMissingCalled(2) == kZero);
     assert(encoreMissingCalled(kThunkCount) == kZero);
 
+    // An enum that is not there is asked for the case of a value.
+    const void *const *lost = (const void *const *)fallbackResult("_$s7Network6NWPathV11LinkQualityOMa");
+    const uintptr_t *functions = lost[-1];
+    assert(lost[0] == (void *)0x301 && functions[9] == 1 && functions[10] & 0x200000);
+    assert(((uint32_t (*)(const void *, const void *))functions[11])(&lost, lost) == 0xfe);
     if (failed) {
         fprintf(stderr, "%d/%zu cases failed\n", failed, count);
         return 1;

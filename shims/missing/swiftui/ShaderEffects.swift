@@ -316,6 +316,15 @@ extension EnvironmentValues {
     /// Set while a picture of a view is taken: effects inside it are then painted at once, as a picture themselves.
     fileprivate var encoreStill: Bool { get { self[EncoreStillKey.self] } set { self[EncoreStillKey.self] = newValue } }
 }
+// A drawing group is painted without the screen, and iOS 16 puts a yellow sign in place of every UIView inside. The effects are a UIView, so in a group
+// they are painted as pictures as well (MediaStormCamera, issue 217). forced.txt and aliases.txt send apps here.
+private struct EncoreDrawingGroup: ViewModifier {
+    let opaque: Bool, colorMode: ColorRenderingMode
+    func body(content: Content) -> some View { content.environment(\.encoreStill, true).drawingGroup(opaque: opaque, colorMode: colorMode) }
+}
+extension View {
+    public func encoreDrawingGroup(opaque: Bool, colorMode: ColorRenderingMode) -> some View { modifier(EncoreDrawingGroup(opaque: opaque, colorMode: colorMode)) }
+}
 private struct EncoreStillView<Content: View>: View {
     let content: Content, environment: EnvironmentValues, size: CGSize
     var body: some View { content.frame(width: size.width, height: size.height).environment(\.encoreStill, true).environment(\.self, environment) }

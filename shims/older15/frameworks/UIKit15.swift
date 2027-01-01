@@ -92,3 +92,24 @@ extension UICalendarView.Decoration {
     public class func `default`(color: UIColor? = nil, size: UICalendarView.DecorationSize = .medium) -> UICalendarView.Decoration { UICalendarView.Decoration(customViewProvider: { UIView() }) }
     public class func image(_ image: UIImage?, color: UIColor? = nil, size: UICalendarView.DecorationSize = .medium) -> UICalendarView.Decoration { UICalendarView.Decoration(customViewProvider: { UIView() }) }
 }
+// Constructors that apps link without asking. As stand-ins they gave nothing: a button that is nil, and pictures that are not there.
+extension UIBarButtonItem {
+    @_silgen_name("$sSo15UIBarButtonItemC5UIKitE5title5image6target6action4menuABSSSg_So7UIImageCSgyXlSg10ObjectiveC8SelectorVSgSo6UIMenuCSgtcfC")
+    public class func encoreMake(title: String?, image: UIImage?, target: AnyObject?, action: Selector?, menu: UIMenu?) -> UIBarButtonItem {
+        let item = UIBarButtonItem(title: title, image: image, primaryAction: nil, menu: menu)
+        item.target = target
+        item.action = action
+        return item
+    }
+}
+extension UIImage {
+    // Symbols are drawn whole: iOS 15 knows no value for them.
+    @_silgen_name("$sSo7UIImageC5UIKitE10systemName13variableValue13configurationABSgSS_SdSo0A13ConfigurationCSgtcfC")
+    public class func encoreSymbol(systemName: String, variableValue: Double, configuration: UIImage.Configuration?) -> UIImage? {
+        UIImage(systemName: systemName, withConfiguration: configuration)
+    }
+    @_silgen_name("$sSo7UIImageC5UIKitE5named2in13variableValue13configurationABSgSS_So8NSBundleCSgSdSo0A13ConfigurationCSgtcfC")
+    public class func encoreNamed(named: String, in bundle: Bundle?, variableValue: Double, configuration: UIImage.Configuration?) -> UIImage? {
+        UIImage(named: named, in: bundle, with: configuration)
+    }
+}

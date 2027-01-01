@@ -10,5 +10,5 @@ static const ELSystem kSystem15 = {
     .major = 15, .oldestMinor = 0, .newestMinor = -1, .byMinor = true, .folder = "15",
     .provided = kProvided15, .providedCount = sizeof kProvided15 / sizeof *kProvided15,
     .runtimeHooks = "", .fromOriginals = true, .uikit = false, .packs = false, .arriveLate = false,
-    .capabilities = ELCapPatch | ELCapAutomatic | ELCapLaunchGating | ELCapInstaller | ELCapStore | ELCapEncrypted,
+    .capabilities = ELCapPatch | ELCapAutomatic | ELCapLaunchGating | ELCapInstaller | ELCapStore | ELCapEncrypted | ELCapExport,
 };

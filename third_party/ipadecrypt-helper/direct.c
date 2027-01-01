@@ -5,6 +5,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <libkern/OSByteOrder.h>
+#include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <signal.h>
 #include <stddef.h>
@@ -22,20 +24,36 @@ extern int mremap_encrypted(void *addr, size_t len, uint32_t cryptid, uint32_t c
 enum { CHUNK = 1 << 20, PAGE = 0x4000 };
 
 typedef struct {
+    off_t    base, size;            // where it is in the file: a universal one has several
     struct mach_header_64 header;
     uint32_t cryptoff, cryptsize, cryptid;
     off_t    cryptid_at;
     uint32_t signature, signature_size;
 } program_t;
 
-// 1: a thin arm64 program that is encrypted. Anything else is left to the launches.
+// 1: an arm64 program that is encrypted, by itself or as a part of a universal file, which becomes the program alone (ESPN Fantasy). Anything else is left to the launches.
 static int read_program(int fd, program_t *p) {
     memset(p, 0, sizeof(*p));
-    if (pread(fd, &p->header, sizeof(p->header), 0) != (ssize_t)sizeof(p->header)) return 0;
+    struct stat st;
+    if (fstat(fd, &st) != 0) return 0;
+    p->size = st.st_size;
+    struct fat_header fat;          // its numbers are big-endian
+    if (pread(fd, &fat, sizeof(fat), 0) == (ssize_t)sizeof(fat) && fat.magic == FAT_CIGAM) {
+        uint32_t n = OSSwapBigToHostInt32(fat.nfat_arch);
+        p->size = 0;
+        for (uint32_t i = 0; i < n && i < 16 && !p->size; i++) {
+            struct fat_arch a;
+            if (pread(fd, &a, sizeof(a), (off_t)(sizeof(fat) + i * sizeof(a))) != (ssize_t)sizeof(a)) return 0;
+            if ((cpu_type_t)OSSwapBigToHostInt32(a.cputype) != CPU_TYPE_ARM64 || (OSSwapBigToHostInt32(a.cpusubtype) & 0xffffff) == CPU_SUBTYPE_ARM64E) continue;
+            p->base = OSSwapBigToHostInt32(a.offset); p->size = OSSwapBigToHostInt32(a.size);
+        }
+        if (!p->size || p->base + p->size > st.st_size) return 0;
+    }
+    if (pread(fd, &p->header, sizeof(p->header), p->base) != (ssize_t)sizeof(p->header)) return 0;
     if (p->header.magic != MH_MAGIC_64 || p->header.cputype != CPU_TYPE_ARM64 || p->header.sizeofcmds > (16u << 20)) return 0;
     char *commands = malloc(p->header.sizeofcmds + 1);
     if (!commands) return 0;
-    if (pread(fd, commands, p->header.sizeofcmds, sizeof(p->header)) == (ssize_t)p->header.sizeofcmds) {
+    if (pread(fd, commands, p->header.sizeofcmds, p->base + (off_t)sizeof(p->header)) == (ssize_t)p->header.sizeofcmds) {
         uint32_t at = 0;
         for (uint32_t i = 0; i < p->header.ncmds && at + sizeof(struct load_command) <= p->header.sizeofcmds; i++) {
             const struct load_command *lc = (const void *)(commands + at);
@@ -73,37 +91,37 @@ static const char *const kReasons[] = {"ok", "layout", "open", "signature", "map
 
 static int decrypt_program(const char *src, const char *dst, const char *part, volatile int *error) {
     int in = open(src, O_RDONLY);
-    struct stat st;
     program_t p;
-    if (in < 0 || fstat(in, &st) != 0 || !read_program(in, &p)) return FAIL_OPEN;
-    if ((p.cryptoff & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > st.st_size) return FAIL_LAYOUT;
+    if (in < 0 || !read_program(in, &p)) return FAIL_OPEN;
+    if (((p.base + p.cryptoff) & (PAGE - 1)) || (off_t)p.cryptoff + p.cryptsize > p.size) return FAIL_LAYOUT;
+    const off_t start = p.base + p.cryptoff;
 
-    fsignatures_t signature = { .fs_file_start = 0, .fs_blob_start = (void *)(uintptr_t)p.signature, .fs_blob_size = p.signature_size };
+    fsignatures_t signature = { .fs_file_start = p.base, .fs_blob_start = (void *)(uintptr_t)p.signature, .fs_blob_size = p.signature_size };
     if (fcntl(in, F_ADDFILESIGS_RETURN, &signature) == -1) { *error = errno; return FAIL_SIGNATURE; }
-    char *plain = mmap(NULL, p.cryptsize, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, p.cryptoff);
+    char *plain = mmap(NULL, p.cryptsize, PROT_READ | PROT_EXEC, MAP_PRIVATE, in, start);
     if (plain == MAP_FAILED) {
         // Refused on some phones with RootHide (issue 9). The kernel wants the pages executable, but not from the start.
         *error = errno;
-        plain = mmap(NULL, p.cryptsize, PROT_READ, MAP_PRIVATE, in, p.cryptoff);
+        plain = mmap(NULL, p.cryptsize, PROT_READ, MAP_PRIVATE, in, start);
         if (plain == MAP_FAILED || mprotect(plain, p.cryptsize, PROT_READ | PROT_EXEC) != 0) return FAIL_MAP;
     }
     if (mremap_encrypted(plain, p.cryptsize, p.cryptid, (uint32_t)p.header.cputype, (uint32_t)p.header.cpusubtype) != 0) { *error = errno; return FAIL_REMAP; }
 
     char *buffer = malloc(CHUNK);
     int out = open(part, O_CREAT | O_TRUNC | O_WRONLY, 0755);
-    if (!buffer || out < 0 || copy_range(in, out, buffer, 0, p.cryptoff) != 0) return FAIL_WRITE;
+    if (!buffer || out < 0 || copy_range(in, out, buffer, p.base, start) != 0) return FAIL_WRITE;
     int changed = 0;
     for (size_t at = 0; at < p.cryptsize; ) {
         size_t n = p.cryptsize - at < CHUNK ? p.cryptsize - at : CHUNK;
         if (!changed) {         // what comes out must not be what is in the file
-            if (pread(in, buffer, n, (off_t)(p.cryptoff + at)) != (ssize_t)n) return FAIL_WRITE;
+            if (pread(in, buffer, n, start + (off_t)at) != (ssize_t)n) return FAIL_WRITE;
             changed = memcmp(buffer, plain + at, n) != 0;
         }
         if (fs_write_all(out, plain + at, n) != 0) return FAIL_WRITE;
         at += n;
     }
     if (!changed) return FAIL_SAME;
-    if (copy_range(in, out, buffer, (off_t)p.cryptoff + p.cryptsize, st.st_size) != 0) return FAIL_WRITE;
+    if (copy_range(in, out, buffer, start + p.cryptsize, p.base + p.size) != 0) return FAIL_WRITE;
     const uint32_t zero = 0;
     if (pwrite(out, &zero, sizeof(zero), p.cryptid_at) != (ssize_t)sizeof(zero) || close(out) != 0) return FAIL_WRITE;
     return rename(part, dst) == 0 ? OK : FAIL_WRITE;        // the copy is a hard link to the installed app: never write into it

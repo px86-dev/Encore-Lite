@@ -331,6 +331,22 @@ Fitted encore_fit_processor(Bytes &d, const Processor &has) {
 
     std::sort(segments.begin(), segments.end(), [](const Segment &a, const Segment &b) { return a.address < b.address; });
     const Segment link = segments.back(); const uint64_t commands = get<uint32_t>(d, 20);
+    if (!has.ownSegment) {
+        // The end of what is free behind the load commands. Some of it stays for commands that come later.
+        const uint64_t from = 32 + commands + 1024; uint64_t end = firstData & ~3ULL;
+        const Segment *text = nullptr; for (auto &s : segments) if (s.name == "__TEXT" && !s.offset) text = &s;
+        auto reaches = [](uint64_t a, uint64_t b) { return (a > b ? a - b : b - a) < (127ULL << 20); };
+        auto jump = [](uint64_t a, uint64_t b) { return 0x14000000 | ((uint32_t)((int64_t)(b - a) >> 2) & 0x03FFFFFF); };
+        for (auto &s : sites) {
+            const Code c = replacement(s.word); const uint64_t bytes = 4 * (c.words.size() + 1);
+            if (!text || c.words.empty() || end < from + bytes || !reaches(s.address, text->address) ||
+                std::any_of(d.begin() + (ptrdiff_t)(end - bytes), d.begin() + (ptrdiff_t)end, [](uint8_t b) { return b != 0; })) { out.left++; continue; }
+            end -= bytes; const uint64_t here = text->address + end;
+            for (size_t i = 0; i < c.words.size(); i++) put<uint32_t>(d, end + 4 * i, c.words[i]);
+            put<uint32_t>(d, end + bytes - 4, jump(here + bytes - 4, s.address + 4)); put<uint32_t>(d, s.offset, jump(s.address, here)); out.replaced++;
+        }
+        return out;
+    }
     if (segments.size() < 2 || link.name != "__LINKEDIT" || link.offset > d.size() || link.address & 0x3fff || link.offset & 0x3fff || 32 + commands + 72 > firstData || !countSegment(d, fixups, fixupBytes, false)) { out.left = sites.size(); return out; }
     for (auto &s : segments) if (s.at > link.at) { out.left = sites.size(); return out; }           // the commands are in the order of the addresses
     // A branch reaches 128 MB. One that has farther to go takes a step in between, on a word that never runs.

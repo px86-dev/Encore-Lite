@@ -13,6 +13,8 @@ import UIKit
 
 @_silgen_name("encoreTrackUpdate")
 private func trackUpdate(_ update: () -> Void, _ changed: () -> @Sendable () -> Void)
+@_silgen_name("encoreMadeRepresentable") private func madeRepresentable() -> UInt64
+@_silgen_name("encoreRepeatRepresentable") private func repeatRepresentable(_ reader: UInt64, _ update: (() -> Void)?)
 
 private typealias WitnessTable = UnsafeMutablePointer<UnsafeRawPointer?>
 @_silgen_name("encoreRepresentableSlots")
@@ -40,10 +42,12 @@ private func original(_ table: WitnessTable) -> Original? {
 // ChatGPT's message field takes whatever height it is offered once the composer has two rows. iOS 16 measures the composer
 // without a height and then offers it that result, to which the composer adds the row of buttons again: 96, 144, 192 points.
 // The field ended up four times as high as its text, over the top of the composer and behind the keyboard.
-// The names are without type parameters: this one is generic over its model.
-private let fittedViews: Set<String> = ["ChatGPTMessageInput.MessageInputUITextViewRepresentable"]
+// It is generic over its model, which does not matter here.
+@_silgen_name("encoreIsStruct")
+private func isStruct(_ type: Any.Type, _ module: UnsafePointer<CChar>, _ name: UnsafePointer<CChar>) -> Bool
+private func isFitted(_ type: Any.Type) -> Bool { isStruct(type, "ChatGPTMessageInput", "MessageInputUITextViewRepresentable") }
 
-private func track(_ table: WitnessTable, controller: Bool, fitted: Bool = false) {
+private func track(_ table: WitnessTable, controller: Bool, fitted: @autoclosure () -> Bool = false) {
     lock.lock(); defer { lock.unlock() }
     guard originals[UnsafeRawPointer(table)] == nil else { return }
     var update = 0, dismantle = 0, tracked: (UnsafeRawPointer?, UnsafeRawPointer?) = (nil, nil), image = Dl_info()
@@ -54,7 +58,7 @@ private func track(_ table: WitnessTable, controller: Bool, fitted: Bool = false
     guard known, dladdr(table, &image) == 0 else { return }
     var saved = Original(update: table[update], dismantle: table[dismantle])
     var size = 0, replacement: UnsafeRawPointer?
-    if fitted, representableSizeSlot(&size, &replacement) {
+    if fitted(), representableSizeSlot(&size, &replacement) {
         saved.size = table[size]
         table[size] = replacement
     }
@@ -75,6 +79,8 @@ private func track(_ table: WitnessTable, controller: Bool, fitted: Bool = false
 @MainActor private final class LastUpdate {
     var pass = 0
     var repeatUpdate: (() -> Void)?
+    var reader: UInt64 = 0                                  // not 0 if the view read a model when it was made
+    var afterMaking: (() -> Void)?                          // the update to run then
     var measure: ((ProposedViewSize) -> CGSize?)?           // iOS 15 only
 
     static var key: UInt8 = 0
@@ -92,6 +98,12 @@ private func track(_ table: WitnessTable, controller: Bool, fitted: Bool = false
         pass += 1
         let current = pass
         repeatUpdate = nil
+        let made = madeRepresentable()
+        if made != 0 { reader = made }
+        if reader != 0 {
+            afterMaking = again                             // held here, not by the table of readers
+            repeatRepresentable(reader) { [weak self] in self?.afterMaking?() }
+        }
         trackUpdate(update) {
             // Reached only if the update read a model.
             repeatUpdate = again
@@ -108,6 +120,8 @@ private func track(_ table: WitnessTable, controller: Bool, fitted: Bool = false
         pass += 1
         repeatUpdate = nil
         measure = nil
+        if reader != 0 { repeatRepresentable(reader, nil) }
+        (reader, afterMaking) = (0, nil)
     }
 }
 
@@ -125,7 +139,7 @@ extension UIViewRepresentable {
     private static func originalMake(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs
     @_silgen_name("encoreTrackedViewMake")
     public static func encoreMake(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
-        track(table, controller: false, fitted: fittedViews.contains(String(String(reflecting: Self.self).prefix { $0 != "<" })))
+        track(table, controller: false, fitted: isFitted(Self.self))
         return originalMake(view: view, inputs: inputs)
     }
 

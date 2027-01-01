@@ -41,7 +41,7 @@ ones, so such apps cannot run on this phone.
 
 - A change to an `@Observable` property invalidates the SwiftUI graph (`shims/mobile/Graph.c`), but nothing
   scheduled the update, so an app that finished loading stayed on its splash screen. `HostingNudge.m` now
-  asks every hosting view for a layout pass after an invalidation, and `ObservationRegistrar.swift` re-refreshes a
+  asks the hosting view of that graph for a layout pass after an invalidation (every hosting view until 0.6.8), and `ObservationRegistrar.swift` re-refreshes a
   view with successive delays of 100, 300 and 900 ms until it reads the changed property again. A read of a title
   during sheet presentation cannot acknowledge a pending change to the rows, even on the same model. With
   `/private/var/tmp/encore-log-observation` present, every observed read/write/refresh is appended to
@@ -103,6 +103,15 @@ ones, so such apps cannot run on this phone.
 - `-registerForTraitChanges:withHandler:`, `-registerForTraitChanges:withTarget:action:` and
   `-unregisterForTraitChanges:` exist on views, view controllers, presentation controllers and window scenes
   (`TraitObserver.m`), next to the Swift spellings.
+  They are called only when one of the traits asked for changed: every sheet gets another `userInterfaceLevel` as it appears, and
+  Microsoft Edge, which had asked for the size classes, closed its menu then (issue 105; `tests/mobile/TraitRegistration.m`).
+- `-registerForTraitChanges:withAction:` is a method on the same four classes and not a forwarded message. Fantastical exchanges it with its
+  own at launch (`class_getInstanceMethod`, `class_replaceMethod`). With no original, both selectors led to its replacement, which called
+  itself until the stack ran out.
+- `traitCollectionByReplacingNSIntegerValue:forTrait:` and `traitCollectionByReplacingCGFloatValue:forTrait:` return a copy with that trait
+  changed, and the receiver itself when iOS 16 cannot hold that trait (`TraitMutations.m`, `tests/mobile/TraitReplacement.m`). Forwarded, they
+  answered nil, and UIKit raises an exception when a color is resolved without a trait collection (Fantastical, in the first view it shows).
+  A mutation block that sets a system trait by its class reaches the collection in the same way.
 - The stand-in rule for weak imports is looser for Swift names: a Swift function's slot that is loaded directly
   (passed along or called through a pointer) is as safe to answer with zero as a stub-only one, because Swift code
   never tests an import for existence. C functions keep the stub-only rule. (Brave crashed calling `UIShape.inset(by:)`.)
@@ -396,6 +405,10 @@ Answering a call with zero is wrong for a function that is given work to run: th
 (`shims/missing/runtime/StartOnMainActor.swift`). When a button or field does nothing, look for the call with
 `/private/var/tmp/encore-log-missing`.
 
+The same goes for a modifier that is given a body. `animation(_:body:)` and `transaction(_:body:)` returned the view as it
+was, so nothing the body put around it showed: ChatGPT keeps two rows of buttons in the message box of Codex, hides one with
+`opacity` in such a body, and both were drawn over each other (`shims/missing/swiftui/AnimatorModifiers.swift`).
+
 ## The environment, child controllers and linked-on behavior
 
 Found with SoundCloud, which crashed seconds after launch and could not open a screen:
@@ -464,8 +477,11 @@ How names get to apps:
 - A function that returns `some View` also needs the descriptor of its result type exported (`...QOMQ`), or apps get NULL for the type.
   `build_mobile.py` stops when one is missing.
 - `shims/mobile/forced.txt` lists names iOS 16 has as well, but where apps have to get ours: `Binding`'s dynamic member (paths in an
-  Observable object held by `@State`), `Tab` (iOS 16.7 has a private one with another meaning), `Label(_:systemImage:)`, and
-  `ShapeStyle._apply(to:)`. Inside the library, jumps in `shims/mobile/*.c` lead to Apple's.
+  Observable object held by `@State`), `Tab` (iOS 16.7 has a private one with another meaning), `Label(_:systemImage:)`,
+  `ShapeStyle._apply(to:)`, and `ListSectionSpacing` with `listSectionSpacing(_:)`. iOS 16 has a private type of that name, one byte in
+  size and without `custom(_:)`, the trait key and the environment value. With the type from there and the rest from here, the modifier
+  filled less than the app had laid out for it, and SwiftUI took what was left in memory for a key path (ChatGPT's list of Codex tasks).
+  Inside the library, jumps in `shims/mobile/*.c` lead to Apple's.
 - The compiler drops a conformance that the SDK already declares for Apple's type. `shims/missing/borrowed` declares it for a type of
   our own with the same layout, and the build writes Apple's type into the record.
 - `#available(iOS 17, *)` is false inside the library. Never use it there.
@@ -616,6 +632,8 @@ Found for 0.4.13:
 - `CKSyncEngine` (iOS 17) never syncs here (`shims/newer/SyncEngine.swift`); Rex called it at address 0 (issue 40).
 - A weak reference to an object that is being deallocated gives nil instead of ending the app (`mobile/WeakReferences.c`, LINUX DO, issue 41).
 - A layout that asks for the data source while that is being set made ChatGPT run out of stack (`mobile/DataSourceInvalidation.m`).
+- `decodeObjectOfClass:NSArray.class` of an array of numbers throws on iOS 16, and TimeTree ended when Core Data fetched such a row. When an app
+  asks for a collection, numbers, strings, dates and data are allowed in it (`mobile/ArchivedCollections.m`).
 - ChatGPT's message field fills the height it is offered, and iOS 16 offers the composer its own height again: the field became 192 points high
   instead of 48 and the buttons were behind the keyboard. `RepresentableTracking.swift` gives that one field the height of its text.
 - Accelerate's functions with `$NEWLAPACK` (iOS 16.4) are the old ones under another name, except those that return a `float`: the old ones
@@ -645,3 +663,213 @@ Found for 0.6.5:
 - **Names of Objective-C protocols without a function hook.** `tests/mobile/ProtocolPaths.swift` with `/private/var/tmp/encore-no-hooks`: `any SomeProtocol` was
   16 bytes long, one word too many, because the runtime took our description for one of a Swift protocol. Such a protocol is written by its name now, as
   older compilers did, unless the name has substitutions, which would count differently then.
+
+## What 0.6.6 adds, from 120 more apps
+
+- **iOS 15.0 to 15.3 read no newer type name at all.** Everything in `compat.c` that repairs names hangs on `swift_getTypeByMangledName`, and libswiftCore exports that
+  only since iOS 15.4. Claude, Gemini, LINUX DO, Twitch and Waze ended there (issues 205, 206, 208, 212 and 218). `enc_type_by_name` takes what the three exported
+  functions around it call first; compared with the files of 15.0, 15.2, 15.3.1, 15.4.1 and 15.8. To see it on a newer phone, blank the name in the library:
+  Claude then ends with the frames of issue 206. `tests/mobile/HiddenLookup.c`.
+- **iOS 15's substitution object begins with a bool** (issue 194), so a lookup from a context with packs was not known as one (`packContext` in `lookup.cpp`).
+- **Types with parameter packs without a function hook.** The app's calls and the library's own of `swift_getGenericMetadata` and `swift_getWitnessTable` lead to
+  `packs.cpp` through `forced.txt`. That was so for exported apps only: on RootHide, LINUX DO ended for `Predicate<...>`, whose count of 1 was read as a type.
+- **`any P<X>.Type`** has the same description as `any P<X>` but for its kind, and holds two words, not five (LINE). `any (~Copyable & ~Escapable)` is `Any` (CNBC, NBC
+  Sports). `tests/mobile/ExistentialNames.c`.
+- **Our own views without a conformance.** `SystemGesture.c` gives the library SwiftUI's own `highPriorityGesture` and `drawingGroup` back. The linker read the
+  description of the result from the code, past the slot that is put right, and `swift_getOpaqueTypeConformance` answered nothing (Waze on iOS 15).
+  `build_mobile.py` checks that it is read from the `__got`, and `compat_symbols.check_system_names()` that the object that has the replacement was renamed. Without
+  that it asks for its own replacement and SwiftUI goes down without end: three functions in turn and nothing of ours in the crash report (ChatGPT, McDonald's,
+  JetBlue, Airbnb).
+- **An enum that iOS lacks** is asked which case a value has. The empty tuple, which stands for any missing type, has no function for that, and the call went into the
+  data behind it (Clear's widget, `NWPath.LinkQuality`). `MissingFunctions.c` gives enums a description that answers with a case nobody has.
+- **Shader effects in a drawing group** (issue 217): a group is painted without the screen, where a `UIView` becomes a yellow sign. The effects are pictures in there.
+- **`Section.create`** is taken in the layout of iOS 17 also when the app links it like any other function (issues 198 and 215).
+- **`FoundationModels`** (iOS 26) is there on iOS 15 and 16 and says that this iPhone has no model (Moss & Stone, issue 215). `inert_module.py` writes it.
+- **The kernel ends whoever makes a mistake with memory or ports**, if it counts as part of iOS, and `platform-application`, which changed apps are signed with, makes an
+  app count as that. An App Store app only gets an error. `vm_deallocate` over a gap ended Quora after a second and PorscheCN after six (issue 118), a reply that does not
+  fit ended Netflix. Quora left no crash report: Crashlytics takes the exception, and iOS calls the end voluntary. Its own record is in the app's
+  `Library/Caches/com.crashlytics.data`. `KernelGuards.h` turns this off for the app, in the library and in `EncoreUIKit16`, which starts before the app's own libraries.
+- **`tag(_:)` and `task(name:)` in apps for iOS 26.** SwiftUI's code for them is compiled into the app and chooses between a new type and the old ones. In an app for iOS 26
+  the choice is made when it is compiled, but the function that tells the type of the result still asks for the version when the app runs, and was told the truth: a value of
+  the new type was read as the old one. AFM Sandbox ended, and tags of tabs and pickers came from the wrong place. `in_newer_type` in `Availability.c` says yes there, for
+  programs whose own `LC_BUILD_VERSION` says so. `_TaskModifier2` also has the fields of `_TaskModifier` now.
+- **`SpatialEventGesture`** (iOS 18, one touch) for Meniscus, **`OSAllocatedUnfairLockFlags`** (iOS 18) for Netflix.
+- **A scroll view's own recognizer** as a `UIGestureRecognizerRepresentable` keeps its delegate and its place; UIKit throws otherwise (Claude, issue 227).
+- **More without hooks** (RootHide with injection off, exported apps). A name with an Objective-C protocol went to iOS with a synthetic Swift protocol in it, whose place for a
+  witness table only a hook took away again: tuples with such a value were read from the wrong place (Waze, Uber). `enc_hook_type_by_name` gives those names to
+  `lookup.cpp`, which knows the protocols, and `enc_spell_words` writes abbreviated words out where a protocol is spelled. Fields without a name
+  (`-disable-reflection-names`: bitchat, LINUX DO, Muse; issue 173) get an empty one from the patcher there (`encore_name_fields`), since `Mirror` shows it.
+- **A question is not a message.** `AppSelectorGaps.m` gives messages that the system lacks a target that answers nothing. GOAT's Embrace SDK asks delegates for that target
+  itself, to learn whether they pass a message on: on iOS 15 every one of them did, the challenge of each connection went nowhere, and no request ended. Only
+  CoreFoundation's `___forwarding___` gets the target now. `tests/mobile/ForwardQuery.m`.
+- **SwiftUI in a navigation bar on iOS 15** (`UIHostingConfiguration`, `Hosting15.swift`): the nearest view controller is the navigation controller there, and a child of that is its
+  next page. Perplexity's home was gone.
+- **The watt** is unknown to iOS 15's HealthKit, which throws: a joule in a second there (Muse, issue 220).
+- **`forwardsItself` asks once.** GOAT's Embrace SDK wraps the delegate of a `URLSession` and asks for its target while we ask it.
+- **`std::to_chars`** for floating point (iOS 16.3), `UICommand` with a subtitle, `SerialExecutor.asUnownedSerialExecutor`, `UITextSelectionDisplayInteraction` (Termius,
+  issues 168 and 177), and on iOS 15 `UIImage` with a variable value and `UIBarButtonItem` with a target and a menu.
+
+In the patcher:
+
+- **A cache was written over a constant.** `encore_give_caches` finds conformances by what they are made of, and took `{20, 41}` for one: MyChart then asked for
+  petabytes for its list. The function in it has to be code now. The size of the table says nothing: it is 0 in nine of ten real ones, where the table is as large as
+  the protocol says, and a first version of this check left those out (Claude ended on iOS 15). `tweak/tests/generic_caches.py`.
+- **Names that moved.** `NSPort` and `NSMachPort` are in CoreFoundation since iOS 16. They were nothing on iOS 15, where Foundation has them, and nine of 28 apps had threads
+  without a run loop. A name is taken from whichever library of the app has it. `tweak/tests/moved_names.py`.
+- **A question asked elsewhere.** An app may leave clang's `___isPlatformVersionAtLeast` to iOS, which tells the truth. With swift-perception in it, the program made one
+  registrar and expected another (Chick-fil-A). That import goes to `encore_platform_at_least`, which answers by who asks. `tweak/tests/asked_elsewhere.py`.
+- **Protected libraries** (`libloader` in VRChat and Marriott, issues 119 and 87) have no symbols, exports behind the place for their names, pointers to weak symbols they do
+  not export, and decoys among their lazy imports. They survive patching and signing now; both apps are stopped by that protection itself afterwards.
+- **Universal frameworks** (armv7 beside arm64) are decrypted without starting the app (ESPN Fantasy).
+- **RootHide's files** in an app's folder (`.jbroot`, `.original`, `.tweaked`) are not the app's (issue 160).
+- `(optional)` in the log tells what an app can do without. The rest, counted over many apps, is what to write next.
+
+## What 0.6.7 adds, from the reports after 0.6.6
+
+- **A result that nobody writes.** An `async` function that iOS lacks gets a stand-in which returns nothing (`AsyncIteratorThunk.s`). A generic result is written to a place the
+  caller names in `x0`, which the stand-in does not know, so the caller went on with what was in that memory. `CameraCaptureIntent.appContext` is such a function: Leica LUX
+  released its "context" in the first second (issues 90 and 237), and so did Halide. The real ones were in the library already, without Apple's names (`shims/intents/aliases.txt`).
+  `WidgetInfo.widgetConfigurationIntent(of:)` was another: Muse ended for people with a widget of it on the Home Screen (issue 255). Of 503 stand-ins in the logs of both test phones,
+  five have such a result; `GenericResults.swift` and `ExportStates.swift` have three of them now, and the other two (`Iterable`, `XPCDictionary`) are left.
+- **`LockedCameraCapture`** (iOS 18): camera apps ask at launch what their camera on the Lock Screen has left for them, and the call led to address 0 (Blackmagic Camera, issue 37).
+  `LockedCamera.swift` answers that there is nothing.
+- **Shaders of apps for iOS 26** read textures through `air.get_read_sampler`, which iOS 16's compiler does not know ("Encountered unlowered function call"). `lowerReads` in
+  `metallib.cpp` leaves out the sampler and the offset, which gives the call that Metal 3.0 has. The place of the call is taken by an addition nobody uses, because the metadata
+  counts instructions.
+- **A type from two sides.** iOS 16 has a private `ListSectionSpacing` of one byte. Apps got that one, and `custom(_:)`, the trait and the environment value from here:
+  `listSectionSpacing(_:)` filled less than the app had laid out, and SwiftUI took what was left in memory for a key path (Codex in ChatGPT, issues 98, 111, 158 and 189; found by
+  DrAhmedHesham and RyanWu080). All of it is in `forced.txt` now, and
+  `animation(_:body:)` and `transaction(_:body:)` show what their body puts around the view (pull request 161).
+- **A version check of the program's own.** Antigravity asks `sysctlbyname` for the version, so no import can be answered for it, and a picker's tags had one type where they are made
+  and another where the type is asked for (issues 200 and 230; found by shuke12306). `settleNewerTypes` in `rewrite.cpp` writes the answer into the file, for versions that the
+  program needs anyway. What asks for a later one (26.4 for `task(name:)`) goes on asking, there as where such a view is made. `tweak/tests/own_check.py`.
+- **An empty literal** ends the regex compiler of iOS 16.0, which takes the last character of it. `ignoreCapturesInTypedOutput` added one (Claude on 16.0.2, issues 210 and 243).
+- **Layout guides are not nil.** `UITabBarController.contentLayoutGuide` (iOS 26) was, and a constraint to it throws (Windows App, issue 244).
+- **Signing in with an https callback** (iOS 17.4) works in a web view of the app, which sees the address before it is opened (`WebSignIn.h`; Trakt, issue 248). The system's window
+  belongs to Safari and tells the app only of redirects to a scheme. Cookies are the app's own, and a link that arrives by mail opens in Safari, not there.
+- **On iOS 15:** `HKUnit` answers for units it does not know (Muse, issue 220). A text view with the newer text engine in its container gets the older one over the same text
+  (Gemini's answers, issue 220; `Methods15.m`). Content of a toolbar with state of its own is read while its container is still being made (`SettledValue.c`, Salt Player, issue 250), and items
+  behind an `if` keep their last value when the other branch comes (Claude, issue 258): iOS 15 makes the items once.
+  Charts are an empty place with the size they are given: they told SwiftUI zeros about themselves, which ended Salt Player at its statistics. And installd takes apps whose watch
+  app has widgets (Muse 21, issues 218 and 220): iOS 15 wants a class or a storyboard from every extension, also from those that never run on the phone.
+- **`STRICT` tables on iOS 15.0 to 15.3.** SQLite there is 3.36.0, and the word came with 3.37 (iOS 15.4 has 3.37.0). Claude makes its database that way after signing in, tries again in memory
+  when that fails, and then ends itself with "In-memory database could not be created" (issues 263, 265 and 268). `StrictTables.c` stands before `sqlite3_prepare`, `_v2`, `_v3` and
+  `sqlite3_exec` and, where SQLite is older, puts spaces in place of the word. `tests/mobile/StrictTables.c`.
+- **A conformance the SDK has already is left out without an error.** `Gradient` is a shape style since iOS 16, and `_ShapeView<Rectangle, Gradient>` does not exist without that: Swift ends the
+  app when it asks for the type. ChatGPT's list of chats has such a view at its lower edge, so it ended after login, at the sidebar and at older chats (issues 258, 260 and 268), on all of iOS 15.
+  `Public16.swift` had said it since 0.6.0, but the compiler takes a second declaration for a mistake, warns (the warnings are off) and writes nothing. It is written for a stub of the type now
+  (`GradientStyle15.swift`, `stub/SwiftUI15.swift`). `CMTime` and `CMTimeRange` as `Hashable` were lost the same way; C types go through `Borrowed.swift`.
+  `check_lite_ios15.py` looks for every conformance that is written down in `shims/older15`.
+- **Gradients on iOS 15 make their own view.** A style that only has `_apply` for a gradient draws nothing there: `Color.blue.gradient`, and linear, radial, elliptical and angular gradients of
+  one, were empty places until 0.6.7. `EncoreDrawnStyle` hands the view to the style of iOS 15 that it stands for. `SeparatorShapeStyle` is inside of iOS 15's SwiftUI already, and empty: apps
+  get ours (`shims/older15/forced.txt`; iOS 16's own is fine). `tests/mobile/Styles15.swift` shows all of them.
+- **The A12 gets no segment of ours.** Since 0.6.0 the patcher puts what replaces newer instructions into a segment of its own (`processor.cpp`). Muse, Coolapk and Netflix ended at once on
+  the iPhone XS, XS Max and XR (issues 228, 231 and 259; probably 262 and a comment on 37): Muse and Coolapk get that segment for a single instruction, and Netflix ended inside the library
+  that has it. No other chip was reported. The A12 is the only one that lacks an instruction and has the processor's own check of code pages, which is taken for the reason; there was no
+  A12 to try it on. On arm64e chips the code goes into free space behind the load commands, or the instruction stays, as before 0.6.0.
+
+## What 0.6.9 adds, from the reports after 0.6.8
+
+- **Lag in ChatGPT, Claude and Antigravity** (issues 86, 200 and 269) had two causes here, on iOS 15 and 16.
+  *Too much layout:* each change of an observed value had all hosting views in all windows laid out, five times within 640 ms, and the root of the window made anew. An app has a hosting view
+  for each cell of a list. Now only the view whose graph read the value is asked (`HostingNudge.m`: a graph's context is the `ViewGraph` that a hosting view keeps in `viewGraph`), three times.
+  A body that has run again has seen every change; a layout may have read only some (`encoreReaderIsBody`). The window is made anew only if a view on the screen has not answered after all
+  tries. *Searching:* `encore_fast_conformance` left existentials, conditional conformances and classes to the runtime, which walks over 200,000 records for each new pair. SwiftUI asks
+  for each field of each new view whether it is a `DynamicProperty`; ChatGPT has fields of type `any P` everywhere and hundreds of types like `Tagged<UserID, String>`. The index answers those
+  now. `ENCORE_CHECK_CONFORMANCES=1 build_mobile.py FILE` makes a library that compares every answer with the runtime's: none differed in 13 apps.
+  On the iPhone X, an answer of 50 lines in ChatGPT took 8.4 to 9.4 s of the main thread before and 4.4 to 5.0 s now, and the longest stall while scrolling and opening its menus went from 524 to 110 ms.
+- **`CodingKeyRepresentable`** came with iOS 15.4. A dictionary whose keys are a type of the app's own is an object in JSON with it, and a list of keys and values without. ChatGPT could not
+  read the account from its server's answer on iOS 15.0 to 15.3 ("Couldn't complete account setup", issues 220, 277 and 289). `CodingKeys15.swift` has the protocol, and takes the place of the two
+  functions of `Dictionary`. `scripts/test_coding_keys.sh` shows both on a newer iOS 15, with a protocol the system does not know.
+- **Calls to address 0.** `encore-patch.log` says "nothing provides" for a function the app needs and nobody has. All logs of the open issues were read for such names. An `async` one shows in a
+  crash report as frame 0 at 0x0 below `completeTaskWithClosure`; one that is jumped to at the end of a function has the app missing from the stack. Added: DockKit, which camera apps ask at launch
+  (Blackmagic Camera, issue 37; `inert_module.py` writes it, and asking for a dock throws, as on an iPhone without support for one), `CLServiceSession.diagnostics` (Wheelz, issue 267),
+  `synonyms` of intents (Forza Live, issue 281), `ShapeStyle.shadow` on iOS 15 (PandaMessage, issue 236), and some of iOS 15.4. Members of iOS 16 that Apple declares in the type itself and we in
+  an extension have another name: `aliases15.txt` has five more (the scroll indicators' setters).
+- **Names of types.** Every view of UIKit's was asked for its full name, to find one of ChatGPT's. iOS 16 ends in a bad pointer at some types of newer compilers (Shop, issue 286). `encoreIsStruct`
+  reads the name from the type's description. And the remangler follows a null pointer at a reference to a type of the same binary, which now gets its name first (`withoutReferences` in
+  `lookup.cpp`; Twitch, issue 6).
+- **iOS 16 copies image properties with their values**, and the metadata of an HDR gain map cannot be copied (`ImageProperties.m`; MediaStormCamera, issue 283, found by TEAMO233). **Opus without a
+  packet length** is "bad data" before iOS 17 (`OpusFormat.m`; Gemini Live and ChatGPT's voice, issue 288, found by GP1250409). `scripts/test_system_gaps.sh` shows both on a phone.
+- **On iOS 15:** content of a toolbar behind an indirect attribute, as in a pushed page (`SettledValue.c`; Salt Player, issue 250, probably Minis, issue 279). `ImageRenderer` draws the layers itself: asking for the
+  screen as it will be had everything laid out inside of a view's update (ChatGPT after signing in, issue 260). A layout that is asked for again from its `visibleItemsInvalidationHandler`
+  waits for the next turn, as on iOS 16 (`VisibleItems15.h`; Gemini's answers, issue 220). A style of `LabeledContent` that
+  has one in its own body gets the next style further out for it; it got itself, until the stack was used up (ChatGPT's account page, issue 290; `tests/mobile/LabeledStyles.swift`). Views of text
+  attachments are placed in texts of the older engine (`AttachmentViews15.h`, pull request 295 by ifyz; the pictures in LINUX DO's posts, issue 218).
+- **iOS 15: a conformance that depends on a pack** (`extension Row: Hashable where repeat each Part: Hashable`) comes from the compiler of Xcode 27.2 without the room where the runtime keeps
+  its notes (`GenericWitnessTable::PrivateData` is 0). iOS 16 keeps them elsewhere, iOS 15 follows the empty reference: Claude ended as soon as its text field for a message was drawn (issue 301).
+  `straightenConformance` in `packs.cpp` gives it a room. `scripts/test_pack_conformances.sh` makes such conformances and runs them on a phone.
+- **iOS 15: `any A<T> & B`.** The text of such a type ends "`_`...`p`" and not "`_p`", which `enc_shape_prefix` in `compat.c` did not know, so the type was NULL (Spotify with an
+  account, issues 304 and 313, with and without hooks; seen in its program, not on a phone). It follows the rules of Swift's demangler now; `scripts/test_shape_names.sh` compares it with that, also for programs of apps.
+- **Ports of threads.** `writeImage` pauses the other threads. One that had ended in that moment was replaced by our own in the list, whose port was then given back twice. iOS may end an app for
+  that without a crash report (issue 297).
+- **AlarmKit** (iOS 26) in a widget: a `WidgetBundle` makes the types of all its widgets at once, and one for an alarm had a NULL conformance (Claude Duet, issue 298). `AlarmKit.swift` has the types; asking
+  for alarms is answered with "denied". Also new: `AnimatableValues`, `IntentModes.Current`, `NWPath.linkQuality` (the widget of CLEAR) and `AsyncStream.Continuation: Hashable`.
+  `killall chronod` has iOS load the widgets of all apps, which is a quick test of them.
+- **iOS 17** reads names with the library's own reader (`lookup.cpp`) when its Swift cannot: generic types with `~Copyable` (Claude's microphone, issue 299, by oryanfang).
+- **Notes in crash reports.** A report has no log, and iOS leaves out what a library puts into `__crash_info`. It does name the queues of all threads: `encore_crash_note` (`CrashNote.c`) has a thread
+  wait on a queue named after what went wrong. Look for `"queue":"encore: ...` in a report. It is used for shaders that do not compile and for type names that cannot be read.
+- **Headers.** iOS refuses a program on some phones when its load commands need more than 16 KB. Three that nothing on a phone reads are left out then (`encore_shorten_header`): Claude 1.261225 has 16,384 bytes now
+  on iOS 15 instead of 16,416.
+- **Protocol checks without hooks.** On RootHide and in exported apps `swift_conformsToProtocol` stayed the runtime's own, so conformances that depend on packs ended an app (the widget of
+  RevenueCat) and the index of conformances was not used. Like the function that reads type names it has a place for a replacement (`encore_set_override`), on 15.0, 15.8 and 16.7 alike.
+- **Open: the widget of Claude 1.261225 on iOS 15 and 16.0**, with and without hooks, also with 0.6.8. `TupleWidget` with 12 widgets is copied from memory that does not hold it: the third widget's name (offset 16 of 72)
+  is an address in SwiftUI's code. The size is right, the app's own code for the layout agrees with the runtime, and the app's `body` writes the name. It works on 16.7. To cause it: `uicache -p` the app, then
+  `killall chronod`.
+- **Colors of an app's own style.** `Color(_: some ShapeStyle)` (iOS 17) made `.primary` of everything but a `Color`, from a time when the library had no `Color.Resolved`. Apps define their palette as styles
+  that look at light and dark: Pickle was black on black (issues 171 and 214). `MobileColor.swift` asks the style now, and gives equal styles the same color.
+
+## What 0.6.11 adds, from the reports after 0.6.10
+
+- **iOS 16: a `UIHostingConfiguration` outside of a list** (`HostingContentSize.m`). Its view gives Auto Layout its size once; when the SwiftUI content changes later, iOS 17 has Auto Layout ask again and iOS 16 does not.
+  Duolingo's Start button measures the view around it, was 0 points wide when it was first asked, and stayed that way: a lesson could not be started (issue 336). The size is now compared after each layout and once more
+  a moment later. The class of these views is `UIHostingContentView`, which `HostingNudge.m` did not look for either: changes of an `@Observable` model reach them now.
+- **iOS 15: AVIF pictures** (`Avif15.m`, libavif and dav1d, built by `scripts/build_avif.sh`). iOS 15's ImageIO does not know the format, and YouTube's previews are made of it (issue 314). The picture is decoded and
+  handed on as a TIFF. `scripts/test_avif.sh` compares with Apple's decoder on the Mac, and runs on a phone too.
+- **`handlesGameControllerEvents`, `GCEventInteraction`** (iOS 18) for iOS 15 to 17 (Madeira, issue 343). Older versions always report a controller's events to the app, so the view is only passed on.
+- **Trait methods** that were only forwarded: `registerForTraitChanges:withAction:` and the ones that replace a trait (pull request 333 by guacforlife; Fantastical).
+- **From pull request 223 by boy00720:** `Observations.Iterator.next()`, `Spring.update` on iOS 17.0 to 17.3 (Apple's forgets the start value), taps through views that only measure something, and getters of
+  `UIUpdateInfo` and the tab bar.
+- **`writingDirection(strategy:)`** of iOS 26 now also for iOS 15 and 16.
+- **No `+initialize` while an app is loaded** (`add_missing` in `Traits.h`): `class_getInstanceMethod` starts a class when it does not find the method. In Alibaba that asked for the screen, which waited for another
+  thread, and that one waited for the loader: the app hung until iOS ended it (issue 351). The method lists are read instead (`tests/mobile/AddMissing.m`).
+- **SpringBoard:** opens apps that `encore-patch` signed also where AppSync Unified does not do it (commit from pull request 239 by shinanyan; issue 296). Only apps in its own list, by path.
+- **Not solved: an endless layout** on iOS 16 when a page is pushed (3x3, issue 45) or right at the start (Apartments). SwiftUI hands its environment to child controllers inside the `UITraitCollection`, and a
+  `NavigationStack` puts a counter into it that rises each time its root is made anew. `UIHostingView.updateEnvironment()` then writes an environment that is compared by its pointer only, so each pass starts the
+  next. Answering "nothing changed" for a difference in that counter alone does not end it, nor does a constant `dismiss`.
+
+## What 0.6.12 adds
+
+- **Icons and colors by resource** (`shims/resources/uikit_wrappers.swift`). `UIImage(resource:)` and `UIColor(resource:)` return the object they found. They used to make a
+  new one from its `cgImage` or `cgColor`, which dropped that an icon is a template and that a color has a dark version: ChatGPT's menu button in Dot was black in dark mode.
+  `scripts/test_resource_images.sh` checks both on a phone.
+- **ChatGPT: a blur behind Dot's header** (`TopEdgeBlur.m`). ChatGPT hides the bar's background in a chat with one other member, and asks for a soft `topEdgeEffect` only on
+  iOS 26. Older systems show nothing there, by its own choice; the blur is an addition of ours, between the list and the header. Without the app's list class it does nothing.
+- **`performPrimaryAction`** (`shims/common/PrimaryAction.h`) opens the menu of a control that shows one as its primary action. It only sent the control's event before, and ChatGPT's
+  row Settings > General > Start screen did nothing.
+- **UIKit representables and `@Observable`** (`ObservationRegistrar.swift`, `RepresentableTracking.swift`). SwiftUI does not run `updateUIView` again for an invalidated attribute, so a
+  representable never answered a refresh: four refreshes and then `encoreWindowChange`, which makes the content of the window anew, after changes that ChatGPT's side menu or text field
+  had read. What an update reads is left to `trackUpdate`, and what was read when the view was made repeats the update once. What a container reads while it makes its
+  children (`DynamicContainerInfo`) is not watched, as on newer versions. A refresh of a known graph gets one layout pass instead of
+  three; the registrar asks again for a reader that has not read. `scripts/test_representable_observed.sh`; `local/sixs/outside/count.m` counts layouts, refreshes and rebuilds in an app.
+
+## What 0.6.10 adds, from the reports after 0.6.9
+
+- **iOS 15: `Dictionary.encode(to:)`** is given its key's `Hashable` table in x5, and the system's own function does not use it. Its only caller there leaves x5 as it was, so 0.6.9's replacement built the
+  dictionary's type with whatever was in it: ChatGPT ended right after signing in (issues 220, 301, 325). `CodingKeys15.c` looks the table up. `scripts/test_coding_keys.sh` counts how often it was missing.
+- **iOS 15.0 to 15.3: memory of tasks** is rounded up to 8 bytes there, since 15.4 to 16. The task of an `async let` lies in it, and `casp` on A12 and later needs a multiple of 16: SIGBUS, with the main
+  thread somewhere else each time and another thread in `runJobInEstablishedExecutorContext` (Claude on 15.0). `TaskMemory15.c` moves what the app asks for, and puts a filler before the task of each
+  `async let`. The library asks for that task's memory itself, so no phone with 15.4 or later can show the crash. `scripts/test_task_memory.sh` tests the rest.
+- **iOS 15: handlers of visible items** are called from two places in UIKit, and an app can set one without the setter (`VisibleItems15.h`; Gemini, issue 220).
+- **iOS 15: toolbars inside of an `AnyView`** are read after the view is made (pull request 309 by ifyz; Minis on 15.0). Content of the app's own is expanded if it has no dynamic properties. Pull request 307,
+  also by ifyz: keyboard reloads inside of a reload, taps beside a composer, sheets behind the keyboard, content types of item providers.
+- **Shaders: `llvm.abs`, `smin`, `smax`, `umin`, `umax`** (LLVM 12) become a comparison and a select (`lowerMinMax`). An A16's compiler does not know `llvm.abs.i32` (Leica LUX, issue 237), and an A11's makes
+  a shader with `llvm.umin.i32` that writes nothing (Gemini's background, issue 287, by GP1250409: seen on an iPhone X with a probe that draws).
+- **Programs that iOS ends at launch although they say they run here.** Linktree is for iOS 15.5 and names a C++ function of iOS 18 (issue 318). `programLacks` in `main.mm` reads the list of names of programs with
+  chained fixups, and such an app is patched like one for a newer iOS. What was found is kept in `programs.plist`.
+- **`UICollectionViewAppIntentsDataSource`** and its like (iOS 18.4) for iOS 16 and 17 (`IntentLists.swift`): a view controller of Outlook conforms to it (issue 323). iOS 15 had them from `inert_module.py`.
+- **iOS 17:** the traits of iOS 26 and 27 (`Traits17.*`; Outlook, issue 330), health requests that iOS refuses are repeated with the types it allows (`HealthTypes.m`; Grok Bot, issue 262), and
+  `writingDirection(strategy:)` (`TextDirection17.swift`; Pachat, issue 262).
+- **More notes in crash reports:** the reason of an Objective-C exception (`ExceptionNote.m`, iOS 15 and 16; iOS 17 has it by itself), and on iOS 15 the types of a forced cast that failed (`CastNote.c`).
+- **Not changed: predicates.** iOS 16 ends an app made with its SDK or a newer one when a predicate calls a method that is not on its list (issue 321). `_predicateSecurityAction` is called directly, not as a method,
+  so it cannot be replaced without a hook in Foundation's code.

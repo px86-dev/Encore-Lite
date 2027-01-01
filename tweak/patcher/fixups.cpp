@@ -124,6 +124,22 @@ void readBinds(const Bytes &d, const uint32_t part[2], Kind kind, const std::fun
     }
 }
 
+// The names that the image gives to others.
+std::set<std::string> exported(const Bytes &d, const Layout &l) {
+    std::set<std::string> names; std::vector<std::pair<uint64_t, std::string>> next; std::set<uint64_t> seen;
+    if (!l.exports[1]) return names;
+    next.push_back({0, ""});
+    while (!next.empty()) {
+        const auto [node, name] = next.back(); next.pop_back();
+        if (node >= l.exports[1] || !seen.insert(node).second) continue;
+        const uint32_t rest[2] = {l.exports[0] + (uint32_t)node, l.exports[1] - (uint32_t)node}; Reader r(d, rest);
+        const uint64_t terminal = r.uleb(); if (terminal) names.insert(name);
+        r.at += terminal;
+        for (int children = r.byte(); children > 0; children--) { std::string more = r.text(); const uint64_t child = r.uleb(); next.push_back({child, name + more}); }
+    }
+    return names;
+}
+
 } // namespace
 
 bool encore_has_classic_fixups(const Bytes &d) {
@@ -150,8 +166,15 @@ Bytes encore_chain_fixups(Bytes original) {
     readRebases(d, l, rebases);
     auto note = [&](uint32_t segment, uint64_t offset, const Bind &b) { binds[{segment, offset}] = b; };
     readBinds(d, l.bind, Ordinary, note);
-    readBinds(d, l.lazy, Lazy, note);
-    readBinds(d, l.weak, Coalesced, note);
+    // iOS looks a lazy one up when it is called, and in the new format all of them at launch. Protection adds some that nobody has and nothing calls, under names
+    // like "3gwUBay7Zv": real ones begin with an underscore. Those can be missing (Marriott and VRChat).
+    readBinds(d, l.lazy, Lazy, [&](uint32_t segment, uint64_t offset, Bind b) { b.weak |= b.name.empty() || b.name[0] != '_'; note(segment, offset, b); });
+    // Such a symbol has a pointer to the image's own one as well, for when nobody else has it. The new format has room for one of them, and the lookup has to
+    // find something there: where the image does not export its own, which protection takes away, its own is what stays (Marriott, issue 87).
+    const std::set<std::string> own = exported(d, l);
+    readBinds(d, l.weak, Coalesced, [&](uint32_t segment, uint64_t offset, const Bind &b) {
+        if (own.count(b.name) || !rebases.count({segment, offset}) || binds.count({segment, offset})) note(segment, offset, b);
+    });
 
     // The import table. Its ordinary entry has room for 8 bits of the library's number and 23 for the place of the name.
     using Key = std::tuple<std::string, int, bool, int64_t>;
