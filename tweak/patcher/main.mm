@@ -57,6 +57,10 @@
 #include "processor.h"
 #include "rewrite.h"
 
+#ifndef ENCORE_VERSION
+#define ENCORE_VERSION ""
+#endif
+
 extern char **environ;
 extern "C" int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, void *buffer, size_t size);
 extern "C" int proc_listallpids(void *, int);
@@ -1805,7 +1809,7 @@ static NSString *exportApp(const App &a) {
                        kSystem->uikit ? kUIKit : nil, markersOf(a.identifier), [NSString stringWithFormat:@"%u.%u", host >> 16, host >> 8 & 255]);
 
         say(@"  packing");
-        NSString *release = text(infoOf(a.path)[@"CFBundleShortVersionString"]), *name = [NSString stringWithFormat:@"%@ %@ (Encore).ipa", a.name, release.length ? release : a.version];
+        NSString *release = text(infoOf(a.path)[@"CFBundleShortVersionString"]), *name = [NSString stringWithFormat:@"%@ %@ (Encore%s%s).ipa", a.name, release.length ? release : a.version, ENCORE_VERSION[0] ? " " : "", ENCORE_VERSION];
         name = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\\\n"]] componentsJoinedByString:@"-"];
         if ([name hasPrefix:@"."]) name = [@"_" stringByAppendingString:name];
         NSString *ipa = [work stringByAppendingPathComponent:@"export.ipa"];
