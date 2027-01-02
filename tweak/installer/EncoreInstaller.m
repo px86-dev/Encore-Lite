@@ -11,12 +11,14 @@
 #import <Foundation/Foundation.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/log.h>
 #include <sqlite3.h>
 #include <sys/sysctl.h>
 #include <sys/param.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 // The version reported to the App Store so it serves apps for newer iOS. Now that iOS 26/27
@@ -291,6 +293,61 @@ static void hookStore(void) {
     }
 }
 
+// ------------------------------------------------------------------------------------------------- the account
+
+// encore-patch needs the App Store account to decrypt an app for iOS 26 or 27, and reads it itself. On a phone with 17.2.1 whose owner was signed in, iOS gave it
+// the account but not its token. appstored is a program iOS gives it to, so encore-patch asks here when it has found none (askAppstored in patcher/StoreAccounts.h).
+// The answer is a secret: it only goes into a file that is there already, empty and closed to others, which encore-patch makes for it and removes. So
+// the signal, which any program can send, does nothing by itself.
+#import "../AccountAnswer.h"
+
+// The folder with appstored's databases has a different name on every phone, but appstored has them open.
+static NSString *databases(void) {
+    char path[MAXPATHLEN];
+    for (int fd = 3; fd < 512; fd++)
+        if (!fcntl(fd, F_GETPATH, path) && strstr(path, "/Persistence/") && !strcmp(path + strlen(path) - 3, ".db")) return @(path).stringByDeletingLastPathComponent;
+    return nil;
+}
+static id value(id object, NSString *name) {
+    SEL s = NSSelectorFromString(name);
+    return [object respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(object, s) : nil;
+}
+static NSArray<NSDictionary *> *storeAccounts(void) {
+    NSMutableArray *out = [NSMutableArray array];
+    dlopen("/System/Library/Frameworks/Accounts.framework/Accounts", RTLD_LAZY);
+    id store = [objc_getClass("ACAccountStore") new]; if (!store) return out;
+    id (*with)(id, SEL, id) = (id (*)(id, SEL, id))objc_msgSend;
+    id type = with(store, sel_registerName("accountTypeWithAccountTypeIdentifier:"), @"com.apple.account.iTunesStore");
+    for (id account in type ? with(store, sel_registerName("accountsWithAccountType:"), type) : nil) {
+        NSMutableDictionary *one = [NSMutableDictionary dictionary]; const SEL property = sel_registerName("accountPropertyForKey:");
+        one[@"identifier"] = value(account, @"identifier");
+        one[@"token"] = value(account, @"ams_secureToken");
+        one[@"number"] = [with(account, property, @"dsid") description];
+        one[@"storefront"] = [with(account, property, @"storefrontID") description];
+        one[@"active"] = @([[account valueForKey:@"active"] boolValue]);
+        if (one[@"identifier"]) [out addObject:one];
+    }
+    return out;
+}
+static void answerAccount(void) {
+    NSString *file = [databases() stringByAppendingPathComponent:EL_ACCOUNT_FILE]; struct stat st;
+    const int fd = file ? open(file.fileSystemRepresentation, O_WRONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (fd < 0) return;
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && !st.st_size && !(st.st_mode & 077) && st.st_nlink == 1) {
+        NSArray *accounts = @[];
+        @try { accounts = storeAccounts(); } @catch (NSException *e) {}
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:accounts format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        const BOOL written = data && write(fd, data.bytes, data.length) == (ssize_t)data.length;
+        int with = 0; for (NSDictionary *one in accounts) with += one[@"token"] != nil;
+        os_log(OS_LOG_DEFAULT, "EncoreInstaller: encore-patch asked for the account: %d of %d with a token, %{public}s", with, (int)accounts.count, written ? "answered" : "not answered");
+    }
+    close(fd);
+}
+static void hookAccount(void) {
+    static int token;
+    notify_register_dispatch(EL_ACCOUNT_ASKED, &token, dispatch_queue_create("dev.px86.encore-lite.account", NULL), ^(int t) { @autoreleasepool { answerAccount(); } });
+}
+
 // ------------------------------------------------------------------------------------------------- list of updates
 
 // appstored keeps the updates it was given, and tells Apple that those are installed. Apple then has nothing newer to send, and what it does not
@@ -506,7 +563,7 @@ __attribute__((constructor)) static void start(void) {
             return;
         }
         hookInstaller();
-        if (!strcmp(getprogname(), "appstored")) { hookStore(); hookList(); hookUpdates(); }
+        if (!strcmp(getprogname(), "appstored")) { hookStore(); hookList(); hookUpdates(); hookAccount(); }
         os_log(OS_LOG_DEFAULT, "EncoreInstaller: loaded in %{public}s", getprogname());
     }
 }

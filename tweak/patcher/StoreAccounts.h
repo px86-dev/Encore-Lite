@@ -2,6 +2,7 @@
 // Who is signed in to the App Store on this phone: for hermes, which fetches what belongs to an app of iOS 26 and 27. Included by main.mm.
 #include <dlfcn.h>
 #include <objc/message.h>
+#import "../AccountAnswer.h"
 static id encoreFindKey(id obj, NSString *key) {
     if ([obj isKindOfClass:NSDictionary.class]) {
         if (id v = ((NSDictionary *)obj)[key]) return v;
@@ -31,11 +32,21 @@ static NSArray *accountsOfTheSystem(void) {
         return [all isKindOfClass:NSArray.class] ? all : @[];
     } @catch (NSException *e) { return @[]; }
 }
+// Whether iOS grants this process the keychain group of the tokens, which its signature asks for. Without it the answer is the same as for a token that is not there.
+static bool mayReadTokens(void) {
+    CFTypeRef (*self)(CFAllocatorRef) = (CFTypeRef (*)(CFAllocatorRef))dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    CFTypeRef (*read)(CFTypeRef, CFStringRef, CFErrorRef *) = (CFTypeRef (*)(CFTypeRef, CFStringRef, CFErrorRef *))dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    id task = self ? (__bridge_transfer id)self(NULL) : nil; if (!task || !read) return true;       // not known
+    id groups = (__bridge_transfer id)read((__bridge CFTypeRef)task, CFSTR("keychain-access-groups"), NULL);
+    return [groups isKindOfClass:NSArray.class] && [groups containsObject:@"apple"];
+}
 // What each place said, for the log: tokens in the keychain, accounts in the database, accounts of the service, and the token of one account asked for by name.
-static OSStatus tokenStatus, namedStatus; static NSUInteger tokenCount, storedCount, systemCount; static int databaseStatus; static bool askedByName, askedApple;
+static OSStatus tokenStatus, namedStatus; static NSUInteger tokenCount, storedCount, systemCount; static int databaseStatus; static bool askedByName, askedApple; static NSString *appstoredNote;
 static NSString *tokenNote(void) {
     NSString *note = [NSString stringWithFormat:@"%lu saved (%d), %lu in the database (%d), %lu from iOS", (unsigned long)tokenCount, (int)tokenStatus, (unsigned long)storedCount, databaseStatus, (unsigned long)systemCount];
     if (askedByName) note = [note stringByAppendingFormat:@", by name %d%@", (int)namedStatus, askedApple ? @", none from AppleMediaServices" : @""];
+    if (!mayReadTokens()) note = [note stringByAppendingString:@", no right to the keychain"];
+    if (appstoredNote) note = [note stringByAppendingFormat:@", appstored: %@", appstoredNote];
     return note;
 }
 // The token of one account, asked for as AppleMediaServices does, and then by its own method: on a phone with 17.2.1 whose owner was signed in, the question for all
@@ -52,11 +63,48 @@ static NSString *tokenOf(NSString *identifier, id account) {
         id data = (__bridge_transfer id)result;
         if ([data isKindOfClass:NSData.class]) if (NSString *token = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]; token.length) return token;
     }
+#ifdef ENCORE_TEST_NO_APPLE
+    askedApple = true; return nil;
+#endif
     if (!account || !dlopen("/System/Library/PrivateFrameworks/AppleMediaServices.framework/AppleMediaServices", RTLD_LAZY)) return nil;
     @try { if (NSString *token = text(answer(account, @"ams_secureToken")); token.length) return token; } @catch (NSException *e) {}
     askedApple = true; return nil;
 }
 struct StoreAccount { NSString *identifier, *token, *number, *storefront; bool active; };
+// The same from EncoreInstaller in appstored, which iOS itself gives the tokens to. It fills a file that is made for it here, which only it and root can read, and
+// which is gone as soon as it is read.
+static std::vector<StoreAccount> askAppstored(void) {
+    std::vector<StoreAccount> out; NSString *folders = onPhone(@"/private/var/containers/Data/System"), *file = nil; struct stat st;
+    appstoredNote = @"its folder was not found";
+    for (NSString *folder in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folders error:nil]) {
+        NSString *place = [[folders stringByAppendingPathComponent:folder] stringByAppendingPathComponent:@"Documents/Persistence"];
+        if (!stat([place stringByAppendingPathComponent:@"storeSystem.db"].fileSystemRepresentation, &st)) { file = [place stringByAppendingPathComponent:EL_ACCOUNT_FILE]; break; }
+    }
+    if (!file) return out;
+    const char *path = file.fileSystemRepresentation; unlink(path);
+    const int fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0 || fchmod(fd, 0600) || fchown(fd, st.st_uid, st.st_gid)) {
+        appstoredNote = [NSString stringWithFormat:@"no file for the answer (%s)", strerror(errno)];
+        if (fd >= 0) { close(fd); unlink(path); }
+        return out;
+    }
+    appstoredNote = @"no answer"; NSArray *answers = nil;
+    for (int i = 0; i < 80 && !answers; i++) {         // 8 seconds
+        if (i % 10 == 0) notify_post(EL_ACCOUNT_ASKED);
+        if (i == 10) for (NSString *tool in @[@"/usr/bin/launchctl", @"/bin/launchctl"])        // it may not be running
+            if (NSString *here = jailbreakPath(tool); !access(here.fileSystemRepresentation, X_OK)) { run(@[here, @"kickstart", @"system/com.apple.appstored"]); break; }
+        usleep(100000);
+        char bytes[65536]; const ssize_t size = pread(fd, bytes, sizeof bytes, 0);
+        id read = size > 0 ? [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:(NSUInteger)size] options:0 format:NULL error:nil] : nil;
+        if ([read isKindOfClass:NSArray.class]) answers = read;
+    }
+    ftruncate(fd, 0); close(fd); unlink(path);
+    if (!answers) return out;
+    for (NSDictionary *one in answers) if ([one isKindOfClass:NSDictionary.class] && text(one[@"token"]).length)
+        out.push_back({text(one[@"identifier"]), text(one[@"token"]), text(one[@"number"]), text(one[@"storefront"]), (bool)[one[@"active"] boolValue]});
+    appstoredNote = [NSString stringWithFormat:@"%zu of %lu with a token", out.size(), (unsigned long)answers.count];
+    return out;
+}
 static std::vector<StoreAccount> storeAccounts(void) {
     NSMutableDictionary<NSString *, NSString *> *tokens = [NSMutableDictionary dictionary];
     NSDictionary *query = @{(id)kSecClass: (id)kSecClassGenericPassword, (id)kSecAttrService: @"com.apple.itunesstored.token",
@@ -74,7 +122,7 @@ static std::vector<StoreAccount> storeAccounts(void) {
             if (account.length && token.length) tokens[account] = token;
         }
     }
-    tokenCount = tokens.count; storedCount = systemCount = 0; databaseStatus = -1; askedByName = askedApple = false;
+    tokenCount = tokens.count; storedCount = systemCount = 0; databaseStatus = -1; askedByName = askedApple = false; appstoredNote = nil;
     std::vector<StoreAccount> out;
     auto place = [&](NSString *identifier, bool active) -> StoreAccount & {
         auto it = std::find_if(out.begin(), out.end(), [&](const StoreAccount &one) { return [one.identifier isEqual:identifier]; });
@@ -85,7 +133,7 @@ static std::vector<StoreAccount> storeAccounts(void) {
     sqlite3 *db = NULL; sqlite3_stmt *row = NULL;
     const char *ask = "SELECT a.ZIDENTIFIER, a.ZACTIVE, p.ZKEY, p.ZVALUE FROM ZACCOUNT a JOIN ZACCOUNTTYPE t ON a.ZACCOUNTTYPE = t.Z_PK JOIN ZACCOUNTPROPERTY p ON p.ZOWNER = a.Z_PK "
                       "WHERE t.ZIDENTIFIER = 'com.apple.account.iTunesStore' AND p.ZKEY IN ('dsid', 'storefrontID')";
-    if ((databaseStatus = sqlite3_open_v2("/var/mobile/Library/Accounts/Accounts3.sqlite", &db, SQLITE_OPEN_READONLY, NULL)) == SQLITE_OK) {
+    if ((databaseStatus = sqlite3_open_v2(onPhone(@"/var/mobile/Library/Accounts/Accounts3.sqlite").fileSystemRepresentation, &db, SQLITE_OPEN_READONLY, NULL)) == SQLITE_OK) {
         sqlite3_busy_timeout(db, 2000);
         if ((databaseStatus = sqlite3_prepare_v2(db, ask, -1, &row, NULL)) == SQLITE_OK) while ((databaseStatus = sqlite3_step(row)) == SQLITE_ROW) {
             const char *identifier = (const char *)sqlite3_column_text(row, 0), *key = (const char *)sqlite3_column_text(row, 2); const void *bytes = sqlite3_column_blob(row, 3);
@@ -116,6 +164,7 @@ static std::vector<StoreAccount> storeAccounts(void) {
     }
     // One that signed out has no token, and is of no use.
     out.erase(std::remove_if(out.begin(), out.end(), [](const StoreAccount &one) { return !one.token.length; }), out.end());
+    if (out.empty() && (storedCount || systemCount)) out = askAppstored();
     // Without an answer from the database: what the store's settings say, with the only token there is.
     if (!std::any_of(out.begin(), out.end(), [](const StoreAccount &one) { return one.number.length > 0; }) && tokens.count) {
         id number = encoreFindKey([NSDictionary dictionaryWithContentsOfFile:@"/var/mobile/Library/Preferences/com.apple.itunesstored.plist"], @"aid");

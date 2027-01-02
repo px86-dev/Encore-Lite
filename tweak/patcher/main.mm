@@ -1452,6 +1452,7 @@ static bool storeAccountFor(const App &a, StoreAccount &out) {
         out = *best;
         if (NSString *current = !out.storefront.length || out.active ? activeStorefront() : nil; current.length) out.storefront = current;
     }
+    if (appstoredNote && best) say(@"  App Store account: %@", tokenNote());        // the only sign of it when all goes well
     if (best && out.token.length && out.storefront.length) return true;
     // Which part it was: all of them were "nobody is signed in" (a phone with 17.2.1 whose owner was).
     say(@"  App Store account: %@, %zu known, number %@, store %@", tokenNote(), all.size(), best ? @"found" : @"missing", best && out.storefront.length ? @"found" : @"missing");
@@ -1459,6 +1460,10 @@ static bool storeAccountFor(const App &a, StoreAccount &out) {
 }
 
 static const int kNoSession = 90;
+// An account without a token is there but of no use, and iOS makes a new token when its owner signs in again.
+static NSString *noSession(void) {
+    return storedCount || systemCount ? @"iOS has no sign-in for the App Store account: sign out of the App Store and in again" : @"nobody is signed in to the App Store";
+}
 // Decrypt a v5 (iOS 26/27) app on-device with hermes, into `work` (producing work/<app>).
 static int decryptV5(const App &a, NSString *work, NSString *log) {
     StoreAccount account;
@@ -1549,7 +1554,7 @@ static void patchApp(const App &a, bool settle = false) {
             working.setStep(@"Decrypting");
             say(@"  decrypting (iOS %d FairPlay)", a.major);
             int status = decryptV5(a, work, log);
-            if (status == kNoSession) fail(@"nobody is signed in to the App Store");
+            if (status == kNoSession) fail(@"%@", noSession());
             if (status || encore_is_encrypted(readFile([copy stringByAppendingPathComponent:a.executable]))) fail(@"%@", decryptionFailure(status, log));
             decrypted = true;   // hermes decrypted every program: all are signed again, like those of a decrypt.day app
         } else {
@@ -1780,7 +1785,7 @@ static NSString *exportApp(const App &a) {
             stopApp(a); unlink(log.fileSystemRepresentation);
             const bool v5 = a.major >= 26 && !a.decrypted; if (v5) say(@"  decrypting (iOS %d FairPlay)", a.major); else say(@"  decrypting");
             int status = v5 ? decryptV5(a, work, log) : run(@[kHelper, @"-v", @"decrypt", @"--out-dir", a.identifier, a.path, work], log);
-            if (status == kNoSession) fail(@"nobody is signed in to the App Store");
+            if (status == kNoSession) fail(@"%@", noSession());
             chmod(log.fileSystemRepresentation, 0644);
             if (status || !looksLikeMacho([copy stringByAppendingPathComponent:a.executable])) fail(@"%@", decryptionFailure(status, log));
         } else if (copyfile(a.path.fileSystemRepresentation, copy.fileSystemRepresentation, nullptr, COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_CLONE)) fail(@"cannot copy the app: %s", strerror(errno));

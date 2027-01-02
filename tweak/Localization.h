@@ -47,6 +47,7 @@ static inline NSString *ELReason(NSString *reason) {
             @"cannot write the list": @"无法保存 App 列表",
             @"unknown error": @"未知错误",
             @"nobody is signed in to the App Store": @"尚未登录 App Store",
+            @"iOS has no sign-in for the App Store account: sign out of the App Store and in again": @"iOS 中没有该 App Store 账户的登录信息：请在 App Store 中退出登录，然后重新登录",
             @"iOS does not say which extensions it knows": @"无法获取 iOS 支持的扩展类型",
             @"this version of iOS is not supported": @"Encore Lite 不支持当前 iOS 版本",
             [@"patch" stringByAppendingString:unsupported]: noAdapt,

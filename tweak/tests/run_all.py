@@ -36,6 +36,7 @@ def main():
     jobs.append(('update list', ['update_list.py']))
     jobs.append(('apps to update', ['newer_list.py']))
     jobs.append(('switches', ['settings.py']))
+    jobs.append(('the account', ['account.py']))
     jobs.append(('glass', ['glass.py']))
     jobs.append(('IPA files', ['ipa_files.py']))
     jobs.append(('iOS 17', ['system17.py']))

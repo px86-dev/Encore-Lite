@@ -271,6 +271,11 @@ other one too, `updates-http.cdn-apple.com`; the files are compared with known d
 For the first app it also sets the account up, which takes minutes (about eight on an A9) and is kept in `/var/root/Library/Application Support/hermes`. After that an app takes
 seconds. Nothing of the account leaves the phone, except to Apple.
 
+The account is looked for in the keychain, in the accounts database, and through iOS's own service for accounts ([StoreAccounts.h](../tweak/patcher/StoreAccounts.h)). On an iPhone
+with iOS 17.2.1 all of them named the account, and none had its token. So since 0.7.2 `encore-patch` then asks EncoreInstaller in `appstored`, which Apple itself lets read it: it makes an
+empty file next to `appstored`'s databases that only `appstored` and root can open, sends a signal, reads the answer and removes the file. Without that file the signal does nothing.
+When even `appstored` has no token, the failure says to sign out of the App Store and in again. The line "App Store account:" in the log says what each place answered.
+
 The App Store is told iOS 27.2, so it delivers these apps by itself. While one is downloaded, decrypted and patched there is one ring, in the App
 Store and on the Home Screen: it stops at three quarters until the patch is done.
 
