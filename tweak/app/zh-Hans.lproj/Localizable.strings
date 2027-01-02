@@ -226,6 +226,14 @@
 "stop.keeps" = "停止后，App 将保持原样。";
 "stop.late" = "正在修改 App 文件，无法停止。请稍候。";
 "stop.installing" = "iOS 正在安装 App，无法中途停止。开始适配后即可停止。";
+"uninstall.app" = "卸载 App";
+"uninstall.title" = "要卸载“%@”吗？";
+"uninstall.warning" = "将卸载 App 本身，但保留它的文稿和数据。主屏幕上会留下图标，从 App Store 重新下载后数据会恢复。";
+"uninstall.compat" = "「App Store 兼容模式」当前已开启，重新下载时商店可能再次提供高版本。要回到适用于当前 iOS 的版本，请先在设置中关闭它。";
+"uninstall.confirm" = "卸载";
+"uninstall.now" = "正在卸载…";
+"uninstall.failed" = "未能卸载“%@”";
+"uninstall.unsupported" = "无法在此卸载该 App";
 "delete.app" = "删除 App";
 "delete.title" = "要删除“%@”吗？";
 "delete.warning" = "此 App 及其所有数据将从本机删除。此操作无法撤销。";

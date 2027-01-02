@@ -226,6 +226,14 @@
 "stop.keeps" = "If you stop now, the app stays the way it is.";
 "stop.late" = "Its files are being changed. This takes a moment and cannot be stopped.";
 "stop.installing" = "iOS is installing the app, which cannot be stopped. You can stop when it is being patched.";
+"uninstall.app" = "Offload App";
+"uninstall.title" = "Offload %@?";
+"uninstall.warning" = "This removes the app itself but keeps its documents and data. Its icon stays on the Home Screen, and downloading it again from the App Store brings your data back.";
+"uninstall.compat" = "“App Store compatibility” is on, so the App Store may offer the newer version again. To go back to the version for this iOS, turn it off in Settings first.";
+"uninstall.confirm" = "Offload";
+"uninstall.now" = "Offloading…";
+"uninstall.failed" = "%@ was not offloaded";
+"uninstall.unsupported" = "This app cannot be offloaded here";
 "delete.app" = "Delete App";
 "delete.title" = "Delete %@?";
 "delete.warning" = "This deletes the app and all of its data from this device. It cannot be undone.";

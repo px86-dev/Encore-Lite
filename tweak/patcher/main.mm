@@ -31,6 +31,7 @@
 #include <copyfile.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <signal.h>
 #include <spawn.h>
@@ -2149,7 +2150,8 @@ static void clearLogs() {
 }
 
 // The control app asks by leaving a file in kChoices, named after the app, that says "adapt" (patch it, or update its patch), "leave"
-// (as the App Store delivers it, from now on), "discard" (the kept files), "libraries" (copy ours into it again), "want" (HerePicked) or "unwant". Or one that says
+// (as the App Store delivers it, from now on), "forget" (drop its patch record after it was offloaded), "offload" (offload it, keeping its
+// data), "discard" (the kept files), "libraries" (copy ours into it again), "want" (HerePicked) or "unwant". Or one that says
 // "clear-logs", or "clean", for what a run that was cut off left in kWork: automaticPass has just removed that when it gets here.
 // Anyone may write there, so whatever is in it is only a wish: nothing else can be asked for, and only for installed apps.
 // While this file is there, an app that is patched already is only updated when that is asked for. The control app makes and removes
@@ -2221,11 +2223,33 @@ static void forgetFailure(NSString *identifier) {
     NSMutableDictionary *failures = [NSMutableDictionary dictionaryWithContentsOfFile:file];
     [failures removeObjectForKey:identifier]; [failures writeToFile:file atomically:YES];
 }
+// "Offload App": iOS removes the app itself and keeps its documents and data, as Settings does. The control app is sandboxed and cannot
+// reach InstallCoordination ("Couldn't communicate with a helper application."), so this daemon does it, with the entitlement for it.
+static NSString *offloadApp(NSString *identifier) {
+    void *library = dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_LAZY);
+    Class coordinator = NSClassFromString(@"IXAppInstallCoordinator");
+    SEL run = NSSelectorFromString(@"demoteAppToPlaceholderWithBundleID:forReason:waitForDeletion:error:");
+    if (!library || !coordinator || ![coordinator respondsToSelector:run]) return ELText(@"offloading is not supported here", @"此处不支持卸载 App");
+    NSError *error = nil;
+    BOOL ok = ((BOOL (*)(id, SEL, NSString *, unsigned long long, BOOL, NSError **))objc_msgSend)(coordinator, run, identifier, 1, YES, &error);
+    say(@"offload %@: %d %@", identifier, ok, error);
+    return ok ? nil : error.localizedDescription ?: @"unknown error";
+}
 // Returns the file it made, if it made one.
 static NSString *serve(NSString *identifier, NSString *action) {
     if ([action isEqual:@"clean"]) return nil;
     if ([action isEqual:@"clear-logs"]) { clearLogs(); return nil; }
+    // After "Offload App": the app keeps its data but is gone from here, and the next download is new and gets a fresh look.
+    if ([action isEqual:@"forget"]) { remove(recordFolder(identifier)); forgetFailure(identifier); say(@"%@: forgot its patch", identifier); return nil; }
     App a = findApp(identifier); NSDictionary *record = recordOf(identifier);
+    // As Settings does; the app keeps its data, and its patch record goes so the next download starts over.
+    if ([action isEqual:@"offload"]) {
+        NSString *error = offloadApp(a.identifier);
+        if (error) fail(@"%@", error);
+        remove(recordFolder(identifier)); forgetFailure(identifier);
+        say(@"%@: offloaded", a.name);
+        return nil;
+    }
     if ([action isEqual:@"stop"]) { leaveStopped(identifier); return nil; }        // before its turn, or too late
     if ([action isEqual:@"leave"]) {
         if (record && conditionOf(a) == Patched) restoreApp(identifier);
@@ -2291,7 +2315,7 @@ static bool serveRequests() {
     for (NSString *identifier in requests()) @autoreleasepool {
         NSString *action = requestFor(identifier);
         remove([kChoices stringByAppendingPathComponent:identifier]);       // first, so that a request that ends badly is not repeated
-        if (![@[@"adapt", @"leave", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant"] containsObject:action]) continue;
+        if (![@[@"adapt", @"leave", @"forget", @"offload", @"discard", @"clean", @"libraries", @"clear-logs", @"export", @"stop", @"want", @"unwant"] containsObject:action]) continue;
         say(@"%@: asked for: %@", identifier, action);
         NSString *error = @"", *file = nil; any = true;
         try { file = serve(identifier, action); } catch (const Stopped &) { publishNow(); continue; } catch (const std::exception &e) { error = @(e.what()) ?: @"unknown error"; say(@"%@: %@", identifier, error); }

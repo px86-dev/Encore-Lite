@@ -187,6 +187,9 @@ NSString *EncoreUninstall(NSString *identifier) {
     return ok ? nil : error.localizedDescription ?: EL(@"install.unknown");
 }
 
+// "Offload App" is done by encore-patch (request "offload"): this app is sandboxed and cannot reach InstallCoordination ("Couldn't
+// communicate with a helper application."), while the daemon can, with the entitlement for it (tweak/patcher/main.mm, offloadApp).
+
 // encore-patch notes a failure before it starts, in case it is ended meanwhile, and removes it after. Until then it is none.
 static BOOL stillWorking(NSDictionary *failure) {
     const pid_t pid = [failure[@"pid"] intValue];

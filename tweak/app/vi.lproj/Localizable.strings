@@ -226,6 +226,14 @@
 "stop.keeps" = "Nếu dừng bây giờ, ứng dụng vẫn giữ nguyên như hiện tại.";
 "stop.late" = "Các tệp của ứng dụng đang được thay đổi. Việc này chỉ mất chốc lát và không thể dừng.";
 "stop.installing" = "iOS đang cài ứng dụng, không thể dừng. Bạn có thể dừng khi ứng dụng đang được vá.";
+"uninstall.app" = "Gỡ ứng dụng";
+"uninstall.title" = "Gỡ %@?";
+"uninstall.warning" = "Thao tác này gỡ bỏ ứng dụng nhưng giữ lại tài liệu và dữ liệu. Biểu tượng vẫn ở màn hình chính, và tải lại từ App Store sẽ khôi phục dữ liệu của bạn.";
+"uninstall.compat" = "“Tương thích App Store” đang bật, nên App Store có thể lại cung cấp phiên bản mới hơn. Để quay lại phiên bản dành cho iOS này, hãy tắt nó trong Cài đặt trước.";
+"uninstall.confirm" = "Gỡ";
+"uninstall.now" = "Đang gỡ…";
+"uninstall.failed" = "Chưa gỡ được %@";
+"uninstall.unsupported" = "Không thể gỡ ứng dụng này tại đây";
 "delete.app" = "Xoá ứng dụng";
 "delete.title" = "Xoá %@?";
 "delete.warning" = "Thao tác này xoá ứng dụng cùng toàn bộ dữ liệu của nó khỏi thiết bị. Không thể hoàn tác.";

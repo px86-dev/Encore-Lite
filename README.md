@@ -19,6 +19,13 @@ from a fresh checkout. Other workflows still require additional inputs.
 
 Apps that require iOS 26 or 27 have Liquid Glass, and the bars and controls of iOS 27, on all of these ([docs/GLASS.md](docs/GLASS.md)).
 
+## Going back to an app's original version
+
+When a patch does not work well for an app, turn "App Store compatibility" off in "Settings", choose "Offload App" on that app (iOS removes
+the app itself but keeps its documents and data), and download it again from the App Store: the phone then reports its own iOS, so the store
+offers the last version for it. Apps that are patched already keep working; turn compatibility back on to patch new ones. See
+[docs/TWEAK.md](docs/TWEAK.md).
+
 ## Limits
 
 Apps that require iOS 26 or 27 have an encryption that these systems cannot open. The package decrypts them itself, on the phone and with the
