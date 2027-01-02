@@ -628,6 +628,11 @@ Found for 0.4.13:
   them can have malloc's lock: the app waits until iOS ends it. And it copies eight times the bytes it has, sometimes beyond the end of malloc's memory.
   `shims/common/ElleKitRepair.h` gives it another `thread_suspend` and `memcpy` in the apps that load our libraries (0.5.5). `scripts/test_hook_stress.py`
   hooks 512 functions on the phone while six threads allocate: with `plain` every run waits for ever, and with the repair none.
+- ElleKit's orig trampoline rebuilds the resume address in x16 and branches to it. x16 is free across a call, but not inside a function:
+  `swift_getGenericMetadata` still holds an authenticated pointer there, and `_dyld_image_count` resumes on `autda x16`. The compare then fails
+  and the app ends at launch (ChatGPT, Claude, Grok). `shims/common/OrigTrampoline.h` runs after every hook from `encoreHookFunction`. If the
+  resumed instructions still read that register, the tail uses another register that those instructions write before they read it. A trampoline
+  whose register is already free is left as ElleKit wrote it. `tests/mobile/orig_trampoline.c` checks both cases.
 - `popoverCore` has to return iOS 16's own popover (`missing/swiftui/Popover.c` says why), and shaders of newer compilers have attributes with a
   type. Both and the functions in `shims/newer` come from joshrad-dev's work on Goodnotes (issue 28).
 - `healthDataAccessRequest` (HealthKitUI, iOS 17) was missing, its result type with it, and SwiftUI ended as it made the view (Bloomnote, issue 44).
@@ -842,6 +847,19 @@ In the patcher:
 - **Not solved: an endless layout** on iOS 16 when a page is pushed (3x3, issue 45) or right at the start (Apartments). SwiftUI hands its environment to child controllers inside the `UITraitCollection`, and a
   `NavigationStack` puts a counter into it that rises each time its root is made anew. `UIHostingView.updateEnvironment()` then writes an environment that is compared by its pointer only, so each pass starts the
   next. Answering "nothing changed" for a difference in that counter alone does not end it, nor does a constant `dismiss`.
+- **A `NavigationStack` page that publishes itself again.** On iPadOS 16.3.1, 1Password 8.12.50 opened its Sign In sheet and then
+  stayed in layout: the host raised a generation on each pending request, and the coalescer published `objectWillChange` whenever that
+  generation had moved, which started the next pass. `NavigationHost.m` finds that coalescer by the compare and the publish, and after
+  the generation has climbed through one short burst it leaves out only that publication until the generation stops. The requests still
+  run, so the account page can appear. A pause starts the burst again. A system SwiftUI without that instruction sequence is left alone.
+  This is the Sign In sheet on that iPad; the endless layout of issue 45 was not retested.
+- **BrowserEngineCore calls that iOS 16 lacks.** Chromium's iOS message pump calls `be_kevent64`, and a
+  rewritten import of that name stayed NULL, so the first call jumped to address 0. `BrowserEngine.c` forwards
+  `be_kevent64` and `be_kevent` to `kevent64` and `kevent`. The JIT restrict implementations are preserve-all,
+  so `BrowserEngineJIT.s` returns at once and leaves page permissions unchanged: iOS 16 has no thread
+  write-protect toggle, and a process with `run-unsigned-code` can keep those pages writable.
+  `be_memory_inline_jit_restrict_with_witness_supported` returns 0. On iPadOS 16.3.1 this let Solen 0.6.1
+  open and load pages. Other BrowserEngineKit classes that iOS 16 lacks were not needed for that launch.
 
 ## What 0.6.12 adds
 
