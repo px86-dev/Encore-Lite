@@ -85,7 +85,7 @@ MODULES = [
     ('EncoreSymbolImages', ['mobile/SymbolImages.swift'], None, []),
     ('EncoreExecutorDefaults', ['missing/runtime/ExecutorDefaults.swift'], 'Swift', []),
     ('EncoreActivityKit', ['mobile/ActivityKitBackport.swift'], None, ['-DENCORE_MOBILE']),
-    ('EncoreAlarmKit', ['older16/AlarmKit.swift'], 'AlarmKit', ['-I', str(OUT)]),
+    ('EncoreAlarmKit', ['older16/AlarmKit.swift'], 'AlarmKit', ['-I', str(OUT), '-DENCORE_IOS17']),
     ('EncoreIntentLists', ['older16/IntentLists.swift'], '_AppIntents_UIKit', []),
     ('EncoreContactAccess', ['missing/swiftui/ported/ContactAccess.swift'], 'ContactsUI', []),
     ('EncoreTranslationTask', ['missing/swiftui/ported/TranslationTask.swift'], '_Translation_SwiftUI', []),

@@ -41,3 +41,11 @@ extension Image {
 extension AppIntentTimelineProvider {
     public func relevance() async -> WidgetRelevance<Intent> { WidgetRelevance() }
 }
+
+extension WidgetLocation {
+    // iOS 17 has no CarPlay widgets.
+    public static var carPlay: WidgetLocation {
+        @_silgen_name("$s9WidgetKit0A8LocationV7carPlayACvgZ")
+        get { .standBy }
+    }
+}

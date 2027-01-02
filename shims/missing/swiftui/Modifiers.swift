@@ -148,3 +148,58 @@ extension Layout {
 extension Shape {
     var encoreUnused: Void { () }
 }
+
+// MARK: - iOS 26 list and container layout modifiers
+
+private struct EncoreRowInsetOverrides: Sendable {
+    var top: CGFloat?
+    var leading: CGFloat?
+    var bottom: CGFloat?
+    var trailing: CGFloat?
+
+    mutating func apply(_ edges: Edge.Set, _ length: CGFloat?) {
+        if edges.contains(.top) { top = length }
+        if edges.contains(.leading) { leading = length }
+        if edges.contains(.bottom) { bottom = length }
+        if edges.contains(.trailing) { trailing = length }
+    }
+
+    var resolved: EdgeInsets? {
+        guard top != nil || leading != nil || bottom != nil || trailing != nil else { return nil }
+        // Approximate SwiftUI's default iOS list row insets for edges the caller did not specify.
+        return EdgeInsets(top: top ?? 11, leading: leading ?? 20, bottom: bottom ?? 11, trailing: trailing ?? 20)
+    }
+}
+
+private protocol EncorePartialListRowInsets {
+    nonisolated var encoreRowInsetOverrides: EncoreRowInsetOverrides { get }
+}
+
+private struct EncoreListRowInsetsView<Content: View>: View, EncorePartialListRowInsets {
+    nonisolated(unsafe) let content: Content
+    nonisolated let encoreRowInsetOverrides: EncoreRowInsetOverrides
+
+    nonisolated init(content: Content, edges: Edge.Set, length: CGFloat?) {
+        self.content = content
+        var overrides = (content as? any EncorePartialListRowInsets)?.encoreRowInsetOverrides ?? EncoreRowInsetOverrides()
+        overrides.apply(edges, length)
+        self.encoreRowInsetOverrides = overrides
+    }
+
+    var body: some View {
+        content.listRowInsets(encoreRowInsetOverrides.resolved)
+    }
+}
+
+extension ModifiedContent: EncorePartialListRowInsets where Content: EncorePartialListRowInsets {
+    nonisolated var encoreRowInsetOverrides: EncoreRowInsetOverrides { content.encoreRowInsetOverrides }
+}
+
+extension View {
+    // Merge chained edge-specific listRowInsets calls and keep default insets on unspecified edges.
+    nonisolated public func listRowInsets(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View {
+        EncoreListRowInsetsView(content: self, edges: edges, length: length)
+    }
+    nonisolated public func listSectionMargins(_ edges: Edge.Set = .all, _ length: CGFloat?) -> some View { self }
+    nonisolated public func containerCornerOffset(_ edges: Edge.Set, sizeToFit: Bool = false) -> some View { self }
+}

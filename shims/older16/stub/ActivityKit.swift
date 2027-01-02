@@ -7,7 +7,12 @@ public protocol ActivityAttributes: Decodable, Encodable {
 }
 
 public struct ActivityUIDismissalPolicy { var storage: AnyObject }
-public struct AlertConfiguration { var storage: AnyObject }
+public struct AlertConfiguration {
+    var storage: AnyObject
+    public struct AlertSound: Sendable {
+        public static var `default`: AlertSound { fatalError() }
+    }
+}
 public struct PushType { var storage: AnyObject }
 
 public final class ActivityAuthorizationInfo {

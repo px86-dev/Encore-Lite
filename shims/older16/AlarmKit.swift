@@ -3,6 +3,9 @@
 //
 // Module AlarmKit (module-abi-name).
 @_weakLinked import EncoreActivityStub
+#if ENCORE_IOS17
+import AppIntents
+#endif
 import Foundation
 import SwiftUI
 import UIKit
@@ -161,11 +164,55 @@ public struct AlarmAttributes<Metadata: AlarmMetadata>: ActivityAttributes, Send
 public class AlarmManager {
     public enum AlarmError: Error, Hashable { case maximumLimitReached }
     public enum AuthorizationState: Codable, Sendable, Hashable { case notDetermined, denied, authorized }
+#if ENCORE_IOS17
+    public struct AlarmConfiguration<Metadata: AlarmMetadata> {
+        let attributes: AlarmAttributes<Metadata>
+        public init(countdownDuration: Alarm.CountdownDuration? = nil, schedule: Alarm.Schedule? = nil,
+                    attributes: AlarmAttributes<Metadata>, stopIntent: (any LiveActivityIntent)? = nil,
+                    secondaryIntent: (any LiveActivityIntent)? = nil,
+                    sound: AlertConfiguration.AlertSound = .default) {
+            self.attributes = attributes
+        }
+        public static func timer(duration: TimeInterval, attributes: AlarmAttributes<Metadata>,
+                                 stopIntent: (any LiveActivityIntent)? = nil,
+                                 secondaryIntent: (any LiveActivityIntent)? = nil,
+                                 sound: AlertConfiguration.AlertSound = .default) -> AlarmConfiguration<Metadata> {
+            AlarmConfiguration(attributes: attributes)
+        }
+        public static func alarm(schedule: Alarm.Schedule? = nil, attributes: AlarmAttributes<Metadata>,
+                                 stopIntent: (any LiveActivityIntent)? = nil,
+                                 secondaryIntent: (any LiveActivityIntent)? = nil,
+                                 sound: AlertConfiguration.AlertSound = .default) -> AlarmConfiguration<Metadata> {
+            AlarmConfiguration(attributes: attributes)
+        }
+    }
+    public struct AlarmUpdates: AsyncSequence {
+        public typealias Element = [Alarm]
+        public struct Iterator: AsyncIteratorProtocol {
+            public mutating func next() async -> [Alarm]? { nil }
+        }
+        public func makeAsyncIterator() -> Iterator { Iterator() }
+    }
+    public struct AlarmAuthorizationStateUpdates: AsyncSequence {
+        public typealias Element = AuthorizationState
+        public struct Iterator: AsyncIteratorProtocol {
+            public mutating func next() async -> AuthorizationState? { nil }
+        }
+        public func makeAsyncIterator() -> Iterator { Iterator() }
+    }
+#endif
     nonisolated(unsafe) public static let shared = AlarmManager()
     init() {}
     public var alarms: [Alarm] { get throws { [] } }
     public var authorizationState: AuthorizationState { .denied }
     public func requestAuthorization() async throws -> AuthorizationState { .denied }
+#if ENCORE_IOS17
+    public var alarmUpdates: some AsyncSequence<[Alarm], Never> { AlarmUpdates() }
+    public var authorizationUpdates: some AsyncSequence<AuthorizationState, Never> { AlarmAuthorizationStateUpdates() }
+    public func schedule<Metadata: AlarmMetadata>(id: Alarm.ID, configuration: AlarmConfiguration<Metadata>) async throws -> Alarm {
+        throw CocoaError(.featureUnsupported)
+    }
+#endif
     // Of an alarm that is not there.
     public func countdown(id: Alarm.ID) throws { throw CocoaError(.featureUnsupported) }
     public func cancel(id: Alarm.ID) throws { throw CocoaError(.featureUnsupported) }

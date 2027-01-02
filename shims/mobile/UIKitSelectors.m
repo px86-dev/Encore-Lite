@@ -180,9 +180,14 @@ static void installMissingUIKitSelectors(void) {
     }
     for (size_t i = 0; i < sizeof kGenerated / sizeof *kGenerated; i++) {
         const StandIn *entry = &kGenerated[i];
-        // AppSelectorGaps reports the scene activation failure. A no-op installed
-        // first would suppress its error handler depending on constructor order.
+        // AppSelectorGaps handles scene activation failures and backs UITabBarController's
+        // tabBarHidden property with tabBar.hidden. Generated stand-ins installed first
+        // would suppress them depending on constructor order.
         if (!strcmp(entry->selector, "activateSceneSessionForRequest:errorHandler:")) continue;
+        if (!strcmp(entry->className, "UITabBarController") &&
+            (!strcmp(entry->selector, "isTabBarHidden") ||
+             !strcmp(entry->selector, "setTabBarHidden:") ||
+             !strcmp(entry->selector, "setTabBarHidden:animated:"))) continue;
         Class cls = objc_getClass(entry->className);
         SEL selector = sel_registerName(entry->selector);
         if (!cls || class_getInstanceMethod(cls, selector)) continue;
