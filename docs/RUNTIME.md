@@ -853,6 +853,13 @@ In the patcher:
   the generation has climbed through one short burst it leaves out only that publication until the generation stops. The requests still
   run, so the account page can appear. A pause starts the burst again. A system SwiftUI without that instruction sequence is left alone.
   This is the Sign In sheet on that iPad; the endless layout of issue 45 was not retested.
+- **BrowserEngineCore calls that iOS 16 lacks.** Chromium's iOS message pump calls `be_kevent64`, and a
+  rewritten import of that name stayed NULL, so the first call jumped to address 0. `BrowserEngine.c` forwards
+  `be_kevent64` and `be_kevent` to `kevent64` and `kevent`. The JIT restrict implementations are preserve-all,
+  so `BrowserEngineJIT.s` returns at once and leaves page permissions unchanged: iOS 16 has no thread
+  write-protect toggle, and a process with `run-unsigned-code` can keep those pages writable.
+  `be_memory_inline_jit_restrict_with_witness_supported` returns 0. On iPadOS 16.3.1 this let Solen 0.6.1
+  open and load pages. Other BrowserEngineKit classes that iOS 16 lacks were not needed for that launch.
 
 ## What 0.6.12 adds
 
