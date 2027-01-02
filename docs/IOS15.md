@@ -15,6 +15,9 @@ It needs ElleKit 1.2 or later, AppSync Unified, `ldid` and `launchctl`. SpringBo
 Not there on iOS 15: the higher memory limit for widgets. Exporting an IPA works since 0.6.9: bitchat and Claude were exported on the iPhone 6s, installed from the files and opened
 without hooks.
 
+"Keep decrypted original IPA" in Settings saves the untouched decrypted App Store files to `Documents/Encore-Lite/Decrypted` on iOS 15 too (off by default; turn the switch on to use it):
+that happens in `patchApp` while decrypting and does not go through `ELCapExport`.
+
 ## Tested
 
 On an iPhone 6s (A9) with iOS 15.8.8, palera1n rootless, signed in to the App Store with a free account:

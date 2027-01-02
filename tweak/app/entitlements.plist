@@ -30,6 +30,8 @@
     <string>/private/var/root/Library/encore-lite/</string>
     <string>/var/jb/var/log/</string>
     <string>/var/jb/var/lib/</string>
+    <!-- Documents/Encore-Lite: the IPAs kept for a day (Decrypted, Patched), listed, shared and removed by this app. -->
+    <string>/private/var/mobile/Documents/</string>
   </array>
   <key>com.apple.security.exception.files.absolute-path.read-only</key>
   <array>

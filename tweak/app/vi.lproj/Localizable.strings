@@ -25,6 +25,11 @@
 "store.downloads" = "Tải từ decrypt.day";
 "store.downloads.on" = "Mọi ứng dụng đều có nút GET*, bấm vào sẽ cài bản đã giải mã từ decrypt.day.";
 "store.downloads.off" = "Ứng dụng được tải từ App Store và giải mã ngay trên thiết bị.";
+"keep.decrypted" = "Giữ IPA gốc đã giải mã";
+"keep.decrypted.on" = "Khi vá ứng dụng, các tệp gốc App Store đã giải mã được lưu thành tệp IPA trong Documents/Encore-Lite/Decrypted và giữ lại một ngày.";
+"keep.decrypted.off" = "Không lưu tệp gốc App Store đã giải mã khi vá ứng dụng.";
+"keep.files" = "IPA gốc đã giải mã";
+"keep.files.empty" = "Không có IPA gốc đã giải mã nào";
 "updates" = "Tự động cập nhật bản vá";
 "updates.on" = "Ứng dụng đã vá sẽ tự được cập nhật sau khi Encore Lite cập nhật.";
 "updates.off" = "Ứng dụng đã vá giữ bản vá hiện tại cho đến khi bạn cập nhật trong mục Ứng dụng. Ứng dụng mới cài vẫn được tự động vá.";

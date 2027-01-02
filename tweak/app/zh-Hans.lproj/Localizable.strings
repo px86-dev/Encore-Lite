@@ -28,6 +28,11 @@
 "updates" = "自动更新适配方案";
 "updates.on" = "Encore Lite 更新后，已适配的 App 会自动使用最新的适配方案。App 版本不变。";
 "updates.off" = "现有的适配方案需在“App 列表”中手动更新。新安装的 App 仍会自动适配。";
+"keep.decrypted" = "保留原版解密 IPA";
+"keep.decrypted.on" = "适配时，将解密后的 App Store 原版保存为 IPA，放在 Documents/Encore-Lite/Decrypted，保留 24 小时。";
+"keep.decrypted.off" = "适配时不保存解密后的原版 IPA。";
+"keep.files" = "原版解密 IPA";
+"keep.files.empty" = "没有原版解密 IPA";
 
 "apps" = "需要更高版本 iOS 的 App";
 "apps.hint" = "轻点 App 可选择适配或恢复 App Store 原版。";

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -356,6 +357,95 @@ def exportFails(phone):
     assert not list(exports.glob('*.ipa')) and snapshot(fixture) == before
 
 
+def _decryptingApp(phone):
+    """An encrypted App Store app whose helper hands over the same app decrypted; what comes after is cut off at the missing package data."""
+    phone.more = {'ENCORE_TEST_IOS': '16.7'}
+    fixture = phone.app('F', identifier='com.example.orig', minimum='18.0', encrypted=True, version='1')
+    info = plistlib.loads((fixture / 'Info.plist').read_bytes())
+    (fixture / 'Info.plist').write_bytes(plistlib.dumps({**info, 'CFBundleShortVersionString': '1.2.3'}))
+    info_bytes = (fixture / 'Info.plist').read_bytes()
+    plain = bytearray((fixture / 'App').read_bytes())
+    struct.pack_into('<I', plain, 56 + 16, 0)          # LC_ENCRYPTION_INFO_64: cryptid, what decrypting clears
+    before = snapshot(fixture)
+    plain_app = phone.root / 'plain' / fixture.name
+    plain_app.parent.mkdir()
+    shutil.copytree(fixture, plain_app)
+    (plain_app / 'App').write_bytes(bytes(plain))
+    helper = phone.root / 'usr/libexec/encore-lite/decrypt'
+    helper.parent.mkdir(parents=True)
+    helper.write_text('#!/bin/sh\ncp -R "%s" "$6/%s" || exit 1\n' % (plain_app, fixture.name))
+    helper.chmod(0o755)
+    env = {**os.environ, 'ENCORE_TEST_ROOT': str(phone.root), 'ENCORE_SYSTEM': '16', **phone.more}
+    return fixture, info_bytes, bytes(plain), before, env
+
+
+def decryptedSaved(phone):
+    """With "Keep decrypted original IPA" on, the decrypted App Store files are kept in Documents/Encore-Lite/Decrypted, once per version."""
+    fixture, info_bytes, plain, before, env = _decryptingApp(phone)
+    (phone.root / 'private/var/tmp/encore-keep-decrypted.on').write_bytes(b'')
+    result = subprocess.run([TOOL, 'patch', 'com.example.orig'], capture_output=True, text=True, timeout=30, env=env)
+    folder = phone.root / 'private/var/mobile/Documents/Encore-Lite/Decrypted'
+    ipa = folder / 'App_1.2.3-Decrypted.ipa'
+    assert ipa.is_file(), (result.returncode, (result.stdout + result.stderr)[-400:])
+    with zipfile.ZipFile(ipa) as z:
+        names = z.namelist()
+        assert 'Payload/App.app/App' in names and 'Payload/App.app/Info.plist' in names, names
+        assert z.read('Payload/App.app/App') == plain, 'the program in it is not the decrypted one'
+        assert z.read('Payload/App.app/Info.plist') == info_bytes
+    owner = 501 if os.geteuid() == 0 else os.geteuid()
+    assert folder.stat().st_uid == owner and folder.stat().st_mode & 0o777 == 0o755, (folder.stat().st_uid, oct(folder.stat().st_mode))
+    assert ipa.stat().st_uid == owner and ipa.stat().st_mode & 0o777 == 0o644, (ipa.stat().st_uid, oct(ipa.stat().st_mode))
+    assert snapshot(fixture) == before, 'keeping the decrypted original changed the app'
+
+    # There already: it is not packed again.
+    ipa.write_bytes(b'kept')
+    subprocess.run([TOOL, 'patch', 'com.example.orig'], capture_output=True, text=True, timeout=30, env=env)
+    assert ipa.read_bytes() == b'kept' and snapshot(fixture) == before
+
+
+def decryptedNotSavedWhenOff(phone):
+    """With "Keep decrypted original IPA" off by default, patching keeps no decrypted copy and creates no folder."""
+    fixture, _, _, before, env = _decryptingApp(phone)
+    result = subprocess.run([TOOL, 'patch', 'com.example.orig'], capture_output=True, text=True, timeout=30, env=env)
+    said = result.stdout + result.stderr
+    assert not (phone.root / 'private/var/mobile/Documents/Encore-Lite/Decrypted').exists(), (result.returncode, said[-400:])
+    assert 'not keeping the decrypted original' in said, said[-400:]
+    assert snapshot(fixture) == before
+
+
+def decryptedInputNotSaved(phone):
+    """An app that came already decrypted (imported IPA, decrypt.day) has no decryption here, and nothing is kept for it."""
+    phone.more = {'ENCORE_TEST_IOS': '16.7'}
+    fixture = phone.app('D', identifier='com.example.decrypted', minimum='18.0', encrypted=False)
+    marks = phone.root / 'private/var/tmp/encore-decrypted'
+    marks.mkdir(parents=True)
+    (marks / 'com.example.decrypted').write_bytes(b'')
+    before = snapshot(fixture)
+    env = {**os.environ, 'ENCORE_TEST_ROOT': str(phone.root), 'ENCORE_SYSTEM': '16', **phone.more}
+    subprocess.run([TOOL, 'patch', 'com.example.decrypted'], capture_output=True, text=True, timeout=30, env=env)
+    assert not list(phone.root.glob('private/var/mobile/Documents/Encore-Lite/Decrypted/*.ipa'))
+    assert snapshot(fixture) == before
+
+
+def oldIPAsRemoved(phone):
+    """A run removes what is older than a day in Documents/Encore-Lite (Decrypted and Patched) and in the tmp folder of older versions."""
+    library = phone.root / 'private/var/mobile/Documents/Encore-Lite'
+    old = time.time() - 25 * 3600
+    old_files, kept_files = [], []
+    for folder, name in ((library / 'Decrypted', 'Old_1.0-Decrypted.ipa'), (library / 'Patched', 'Old_1.0-Patched.ipa'),
+                         (phone.root / 'private/var/tmp/encore-exports', 'Old legacy.ipa')):
+        folder.mkdir(parents=True, exist_ok=True)
+        p = folder / name
+        p.write_bytes(b'x'); os.utime(p, (old, old)); old_files.append(p)
+    for folder in (library / 'Decrypted', library / 'Patched'):
+        p = folder / 'New.ipa'
+        p.write_bytes(b'y'); kept_files.append(p)
+    phone.app('A')
+    whole(phone, 'cleanup')
+    assert all(not p.exists() for p in old_files), [str(p) for p in old_files if p.exists()]
+    assert all(p.exists() for p in kept_files), [str(p) for p in kept_files if not p.exists()]
+
+
 def stopped(phone):
     """Stop ends the helper, leaves the app as it is and is no failure. The app is not tried again until that is asked for."""
     phone.more = {'ENCORE_TEST_IOS': '16.7' if phone.system == '16' else '17.3'}
@@ -619,7 +709,7 @@ def shared(phone):
 
 
 def main():
-    cases = [(c, '16') for c in (already, picked, forgotten, same_version, switches, switchesRootless, removed, upgraded, shared, stopped, anyway, libraries, programs, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later)] + [(c, '17') for c in (already, picked, forgotten, same_version, switchesRootless, removed, upgraded, nowhere, late, arrival, anyway, stopped)]
+    cases = [(c, '16') for c in (already, picked, forgotten, same_version, switches, switchesRootless, removed, upgraded, shared, stopped, anyway, libraries, programs, left_out, nowhere, itself, somewhere, a_file, impossible, arrival, replaced, asked, later, decryptedSaved, decryptedNotSavedWhenOff, decryptedInputNotSaved, oldIPAsRemoved)] + [(c, '17') for c in (already, picked, forgotten, same_version, switchesRootless, removed, upgraded, nowhere, late, arrival, anyway, stopped)]
     cases += [(c, '15.6') for c in (isolated, allApps, exportFails)]
 
     def one(case):

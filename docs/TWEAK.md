@@ -332,11 +332,38 @@ if its program is signed with the bundle identifier (`tweak/app/build_app.sh`). 
 that it opens: apps for iOS 26 count on parts of SwiftUI that the library for iOS 16 does not have. The one for iOS 17 has the most used
 of them (`tweak/ios17/compat/Glass17.swift` and the files ending in `26`). Liquid Glass and the bars of iOS 27 are in [GLASS.md](GLASS.md). `tweak/tests/ipa_files.py` checks the reading.
 
-## Exporting an IPA
+## Keeping IPAs in Documents/Encore-Lite
+
+Two folders in `/var/mobile/Documents/Encore-Lite`, where Filza, TrollStore and the control app can reach them. Files stay for a day; the
+control app on launch and `encore-patch auto` remove what is older.
+
+### The decrypted original (`Decrypted`)
+
+While `patchApp` decrypts an App Store app — and before anything is rewritten, thinned or signed — it packs the plain files into
+`Documents/Encore-Lite/Decrypted/<Name>_<Version>-Decrypted.ipa`. `MinimumOSVersion`, `Info.plist`, the App Store's signature and every file are as
+they came, no library of Encore Lite is added. This is the only time the plain files exist: later the patched app holds them, and "Restore App
+Store Original" puts the encrypted ones back.
+
+"Keep decrypted original IPA" in "Settings" is off by default; turned on, `/private/var/tmp/encore-keep-decrypted.on`
+([KeepDecrypted.h](../tweak/KeepDecrypted.h)) is there and `patchApp` packs the decrypted original, making the folder if needed.
+
+- Only for apps this run decrypted: not for one installed from a decrypted IPA or decrypt.day (it had no plaintext to reveal), and not for
+  an update of a patched app (`updateApp`, which rewrites without decrypting).
+- One per app and version: if that file is there already, nothing is packed again.
+- Not fatal: without room (`size * 2 + 300 MB`) or when packing fails, the log says so and patching goes on.
+- Works on iOS 15 too: it does not go through `ELCapExport`.
+
+In "Settings", right below the switch, "Original Decrypted IPAs" opens the list of the `.ipa` files in that folder: each row is a file
+with its size, a tap opens the share sheet (Save to Files, for example), a left swipe deletes the file, and the folder is shown below
+the list. It is there also while the switch is off, for the files that were saved before.
+
+### Exporting a patched IPA (`Patched`)
 
 "Export Patched IPA" in the control app, or `encore-patch export <bundle id>`, makes an IPA that runs without the package, and the control app opens the
 share sheet with it. It works from an app that is patched already or not yet; the installed app stays as it is. The file is in
-`/private/var/tmp/encore-exports` and is removed after sharing, or after a day.
+`/var/mobile/Documents/Encore-Lite/Patched/<Name>_<Version>-Patched.ipa` and stays for a day, also after sharing, so it can be shared again from the app's
+menu ("Share Exported IPA"). Files from versions before 0.7 in `/private/var/tmp/encore-exports` are removed the same way. On iOS 15 this export is
+available since upstream 0.6.9 (`ELCapExport`), so the menu item is shown there too.
 
 - What is still encrypted is decrypted. `EncoreApps16`, the libraries it needs and `EncoreUIKit16` are in `Frameworks/e`, a real folder.
 - `MinimumOSVersion` becomes the iOS version it was exported on, because an older one may lack more. What it was is in `EncoreMinimumOSVersion`.
