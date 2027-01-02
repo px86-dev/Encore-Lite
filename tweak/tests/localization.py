@@ -17,7 +17,7 @@ def table(language):
 
 
 def main():
-    english, others = table('en'), {'zh-Hans': (table('zh-Hans'), r'[\u4e00-\u9fff]'), 'vi': (table('vi'), None)}
+    english, others = table('en'), {'zh-Hans': (table('zh-Hans'), r'[\u4e00-\u9fff]'), 'vi': (table('vi'), None), 'th': (table('th'), r'[\u0e00-\u0e7f]')}
     keys = {key for source in APP.glob('*.m') for key in re.findall(r'EL\(@"([^"]+)"\)', source.read_text())}
     for strings in (english, *(t for t, _ in others.values())):
         assert keys == strings.keys(), f'Missing or unused keys: {keys ^ strings.keys()}'
