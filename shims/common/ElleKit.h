@@ -10,8 +10,16 @@
 #include <string.h>
 #include <unistd.h>
 #include "ElleKitRepair.h"
+#include "OrigTrampoline.h"
 
 typedef void (*EncoreHookFunction)(void *target, void *replacement, void **original);
+
+static EncoreHookFunction encoreRawHookFunction;
+
+static inline void encoreHookPreservingOrig(void *target, void *replacement, void **original) {
+    encoreRawHookFunction(target, replacement, original);
+    if (original) encoreRepairOrigTrampoline(*original);
+}
 
 static inline void *encoreOpenHookLibrary(const char *root) {
     static const char *const names[] = {"libellekit.dylib", "libsubstrate.dylib"};      // the second: what other hook libraries answer to
@@ -57,7 +65,8 @@ static inline EncoreHookFunction encoreHookFunction(void) {
     void *function = kit ? dlsym(kit, "MSHookFunction") : dlsym(RTLD_DEFAULT, "MSHookFunction");
     if (function && encoreIsCode(function)) {
         encoreRepairElleKit(function);
-        found = (EncoreHookFunction)function;
+        encoreRawHookFunction = (EncoreHookFunction)function;
+        found = encoreHookPreservingOrig;
     }
     return found;
 }

@@ -628,6 +628,11 @@ Found for 0.4.13:
   them can have malloc's lock: the app waits until iOS ends it. And it copies eight times the bytes it has, sometimes beyond the end of malloc's memory.
   `shims/common/ElleKitRepair.h` gives it another `thread_suspend` and `memcpy` in the apps that load our libraries (0.5.5). `scripts/test_hook_stress.py`
   hooks 512 functions on the phone while six threads allocate: with `plain` every run waits for ever, and with the repair none.
+- ElleKit's orig trampoline rebuilds the resume address in x16 and branches to it. x16 is free across a call, but not inside a function:
+  `swift_getGenericMetadata` still holds an authenticated pointer there, and `_dyld_image_count` resumes on `autda x16`. The compare then fails
+  and the app ends at launch (ChatGPT, Claude, Grok). `shims/common/OrigTrampoline.h` runs after every hook from `encoreHookFunction`. If the
+  resumed instructions still read that register, the tail uses another register that those instructions write before they read it. A trampoline
+  whose register is already free is left as ElleKit wrote it. `tests/mobile/orig_trampoline.c` checks both cases.
 - `popoverCore` has to return iOS 16's own popover (`missing/swiftui/Popover.c` says why), and shaders of newer compilers have attributes with a
   type. Both and the functions in `shims/newer` come from joshrad-dev's work on Goodnotes (issue 28).
 - `healthDataAccessRequest` (HealthKitUI, iOS 17) was missing, its result type with it, and SwiftUI ended as it made the view (Bloomnote, issue 44).
