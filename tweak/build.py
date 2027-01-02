@@ -285,7 +285,7 @@ def main():
         for architecture, (number, root, _embeds, _system) in JAILBREAKS.items():
             minimum, kit = 0x0f0000, ('-framework', 'UIKit')
             built[architecture] = (
-                pool.submit(device, PATCHER, architecture + '/encore-patch', '-std=c++17', '-DENCORE_JAILBREAK=%d' % number, '-lsqlite3',
+                pool.submit(device, PATCHER, architecture + '/encore-patch', '-std=c++17', '-DENCORE_JAILBREAK=%d' % number, '-DENCORE_VERSION="%s"' % version(), '-lsqlite3',
                             entitlements=HERE / 'patcher/entitlements.plist', minimum=minimum),
                 *(pool.submit(device, [HERE / folder / (name + '.m')], '%s/%s.dylib' % (architecture, name), '-dynamiclib', '-install_name',
                               '%s/%s%s.dylib' % (root, TWEAKS, name), *more, architectures=('arm64', 'arm64e'), minimum=minimum)
