@@ -847,6 +847,12 @@ In the patcher:
 - **Not solved: an endless layout** on iOS 16 when a page is pushed (3x3, issue 45) or right at the start (Apartments). SwiftUI hands its environment to child controllers inside the `UITraitCollection`, and a
   `NavigationStack` puts a counter into it that rises each time its root is made anew. `UIHostingView.updateEnvironment()` then writes an environment that is compared by its pointer only, so each pass starts the
   next. Answering "nothing changed" for a difference in that counter alone does not end it, nor does a constant `dismiss`.
+- **A `NavigationStack` page that publishes itself again.** On iPadOS 16.3.1, 1Password 8.12.50 opened its Sign In sheet and then
+  stayed in layout: the host raised a generation on each pending request, and the coalescer published `objectWillChange` whenever that
+  generation had moved, which started the next pass. `NavigationHost.m` finds that coalescer by the compare and the publish, and after
+  the generation has climbed through one short burst it leaves out only that publication until the generation stops. The requests still
+  run, so the account page can appear. A pause starts the burst again. A system SwiftUI without that instruction sequence is left alone.
+  This is the Sign In sheet on that iPad; the endless layout of issue 45 was not retested.
 
 ## What 0.6.12 adds
 
