@@ -13,6 +13,19 @@
 static void (*originalSet)(UICollectionView *, SEL, id);
 static void (*originalInvalidate)(UICollectionView *, SEL);
 static SEL invalidate;
+static Class diffableImplementation;
+
+@protocol EncoreSwiftDiffableSource
+- (id)_diffableDataSourceImpl;
+@end
+
+static BOOL isDiffableHandoff(id<EncoreSwiftDiffableSource> source, id previous) {
+    // iOS 16.2 first attaches the Objective-C implementation, then replaces it
+    // with the Swift wrapper before the app can store its lazy data source.
+    return diffableImplementation && previous != source && [previous isKindOfClass:diffableImplementation] &&
+           [(id)source respondsToSelector:@selector(_diffableDataSourceImpl)] && [source _diffableDataSourceImpl] == previous;
+}
+
 // A setter may initialize a second collection. Keep one pending reload per
 // active view, including reloads for an outer view during the nested setter.
 typedef struct Setup {
@@ -91,20 +104,33 @@ static void invalidateForReload(UICollectionView *self, SEL s) {
     originalInvalidate(self, s);
 }
 static void setDataSource(UICollectionView *self, SEL s, id source) {
-    if (!pthread_main_np() || !source || setupFor(self) || self.dataSource || !layoutIsTheApps(self)) { originalSet(self, s, source); return; }
+    if (!pthread_main_np() || !source || setupFor(self)) { originalSet(self, s, source); return; }
+    id previous = self.dataSource;
+    BOOL handoff = isDiffableHandoff(source, previous);
+    if ((previous && !handoff) || !layoutIsTheApps(self)) { originalSet(self, s, source); return; }
     // A view in a window may be laid out before the next turn of the main queue, so there the layout still hears of it at once. If the app
     // makes another data source then (ChatGPT's voice mode on iOS 16.0, issue 5), the outer one is the one the app keeps: it is set again.
-    Setup item = {self, starting, NO, self.window != nil};
+    // During the Swift handoff, even an on-screen layout must wait until the initializer returns.
+    Setup item = {self, starting, NO, !handoff && self.window != nil};
     starting = &item;
     @try {
         originalSet(self, s, source);
-        if (item.waited && self.dataSource != source) originalSet(self, s, source);
+        if (!handoff && item.waited && self.dataSource != source) originalSet(self, s, source);
     } @finally { starting = item.previous; }
     if (!item.waited) return;
     __weak UICollectionView *view = self;
-    dispatch_async(dispatch_get_main_queue(), ^{ UICollectionView *still = view; if (still.dataSource) originalInvalidate(still, invalidate); });
+    // The backing source and its wrapper can each queue an invalidation. Only
+    // the one for the source that remains attached should run.
+    BOOL diffableBinding = handoff || (diffableImplementation && [source isKindOfClass:diffableImplementation]);
+    __weak id expectedSource = diffableBinding ? source : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UICollectionView *still = view;
+        id currentSource = still.dataSource;
+        if (currentSource && (!diffableBinding || currentSource == expectedSource)) originalInvalidate(still, invalidate);
+    });
 }
 
+#ifndef ENCORE_DATASOURCE_TEST
 __attribute__((constructor)) static void install(void) {
     Class view = objc_getClass("UICollectionView"); invalidate = sel_registerName("_invalidateLayoutForReload");
     Method set = class_getInstanceMethod(view, @selector(setDataSource:)), reload = class_getInstanceMethod(view, invalidate);
@@ -118,6 +144,9 @@ __attribute__((constructor)) static void install(void) {
         return;
     }
     if (!set || !reload) return;
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    if (version.majorVersion == 16 && version.minorVersion == 2) diffableImplementation = objc_getClass("__UIDiffableDataSource");
     originalInvalidate = (void *)method_setImplementation(reload, (IMP)invalidateForReload);
     originalSet = (void *)method_setImplementation(set, (IMP)setDataSource);
 }
+#endif
